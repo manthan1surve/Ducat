@@ -17,6 +17,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "com.example.my_money_flutter/bank_alerts"
+        private const val DISPLAY_CHANNEL = "com.example.my_money_flutter/display_performance"
         private const val REQ_POST_NOTIFICATIONS = 1001
         private const val REQ_RECEIVE_SMS = 1002
     }
@@ -45,6 +46,26 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, DISPLAY_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getDisplayCapabilities" -> {
+                        Thread {
+                            val caps = DevicePerformanceHelper.getDisplayCapabilities(this)
+                            runOnUiThread {
+                                result.success(caps)
+                            }
+                        }.start()
+                    }
+                    "setTargetRefreshRate" -> {
+                        val targetHz = call.argument<Int>("targetHz") ?: 60
+                        val applied = DevicePerformanceHelper.applyTargetRefreshRate(this, targetHz)
+                        result.success(applied)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         methodChannel = channel
 
@@ -204,35 +225,8 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun enableHighRefreshRate() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            // Android 11+ (API 30+)
-            val currentDisplay = display ?: return
-            val modes = currentDisplay.supportedModes
-            val highestMode = modes.maxByOrNull { it.refreshRate }
-            if (highestMode != null && highestMode.refreshRate >= 90.0f) {
-                val params = window.attributes
-                params.preferredDisplayModeId = highestMode.modeId
-                window.attributes = params
-            }
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            // Android 6.0 - 10 (API 23 - 29)
-            @Suppress("DEPRECATION")
-            val currentDisplay = windowManager.defaultDisplay
-            val modes = currentDisplay.supportedModes
-            val highestMode = modes.maxByOrNull { it.refreshRate }
-            if (highestMode != null && highestMode.refreshRate >= 90.0f) {
-                val params = window.attributes
-                params.preferredDisplayModeId = highestMode.modeId
-                window.attributes = params
-            }
-        }
-
-        // Android 15+ (API 35+) frame rate category via safe reflection (compatible with any compileSdk)
-        if (Build.VERSION.SDK_INT >= 34) {
-            try {
-                val method = window.javaClass.getMethod("setFrameRateCategory", Int::class.javaPrimitiveType)
-                method.invoke(window, 2 /* WINDOW_FRAME_RATE_CATEGORY_HIGH */)
-            } catch (_: Throwable) {}
-        }
+        // Initial launch starts safely with 120Hz; RefreshRateService.init()
+        // immediately reconciles with GPU tier, Battery Saver, and user toggle.
+        DevicePerformanceHelper.applyTargetRefreshRate(this, 120)
     }
 }

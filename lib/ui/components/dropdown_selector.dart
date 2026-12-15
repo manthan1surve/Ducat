@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../base/base_dialog.dart';
 import '../base/micro_animations.dart';
+import 'app_background.dart';
 
 class DropdownSelector<T> extends StatefulWidget {
   final String? label;
@@ -36,32 +37,40 @@ class _DropdownSelectorState<T> extends State<DropdownSelector<T>> {
   Future<void> _showModal() async {
     HapticFeedback.lightImpact();
     setState(() => _isOpen = true);
+    final prevBgPaused = AppBackground.isScrollingNotifier.value;
+    AppBackground.isScrollingNotifier.value = true;
 
-    final selected = await showSmoothModalDialog<T>(
-      context: context,
-      duration: const Duration(milliseconds: 240),
-      barrierColor: Colors.black.withValues(alpha: 0.30),
-      builder: (dialogCtx) {
-        return GlassModalDialog(
-          title: widget.label ?? 'SELECT',
-          scrollableContent: false,
-          blurSigma: 5.0,
-          backgroundColor: Colors.white.withValues(alpha: 0.05),
-          borderColor: Colors.white.withValues(alpha: 0.30),
-          borderWidth: 1.5,
-          content: _DropdownModalContent<T>(
-            items: widget.items,
-            selectedItem: widget.selectedItem,
-            onSelect: (item) {
-              Navigator.of(dialogCtx).pop(item);
-            },
-            getName: widget.getName,
-            getId: widget.getId,
-            getIcon: widget.getIcon,
-          ),
-        );
-      },
-    );
+    T? selected;
+    try {
+      selected = await showSmoothModalDialog<T>(
+        context: context,
+        duration: const Duration(milliseconds: 240),
+        barrierColor: Colors.black.withValues(alpha: 0.30),
+        builder: (dialogCtx) {
+          return GlassModalDialog(
+            title: widget.label ?? 'SELECT',
+            scrollableContent: false,
+            showCloseButton: true,
+            blurSigma: 5.0,
+            backgroundColor: Colors.white.withValues(alpha: 0.05),
+            borderColor: Colors.white.withValues(alpha: 0.30),
+            borderWidth: 1.5,
+            content: _DropdownModalContent<T>(
+              items: widget.items,
+              selectedItem: widget.selectedItem,
+              onSelect: (item) {
+                Navigator.of(dialogCtx).pop(item);
+              },
+              getName: widget.getName,
+              getId: widget.getId,
+              getIcon: widget.getIcon,
+            ),
+          );
+        },
+      );
+    } finally {
+      AppBackground.isScrollingNotifier.value = prevBgPaused;
+    }
 
     if (mounted) {
       setState(() => _isOpen = false);
@@ -193,6 +202,7 @@ class _DropdownModalContent<T> extends StatefulWidget {
 class _DropdownModalContentState<T> extends State<_DropdownModalContent<T>> {
   static const double _itemHeight = 52.0;
   late final ScrollController _scrollController;
+  late Map<String, int> _idToIndex;
   String? _tempSelectedId;
 
   // Cached decorations to avoid memory allocations and GC pressure during 60/120fps scrolling
@@ -217,20 +227,33 @@ class _DropdownModalContentState<T> extends State<_DropdownModalContent<T>> {
   @override
   void initState() {
     super.initState();
+    _rebuildIndexMap();
     if (widget.selectedItem != null) {
       _tempSelectedId = widget.getId(widget.selectedItem as T);
     }
 
     double initialOffset = 0.0;
     if (widget.selectedItem != null) {
-      final selectedIndex = widget.items.indexWhere(
-        (item) => widget.getId(item) == widget.getId(widget.selectedItem as T),
-      );
+      final selectedIndex = _idToIndex[widget.getId(widget.selectedItem as T)] ?? -1;
       if (selectedIndex > 1) {
         initialOffset = (selectedIndex - 1) * _itemHeight;
       }
     }
     _scrollController = ScrollController(initialScrollOffset: initialOffset);
+  }
+
+  @override
+  void didUpdateWidget(covariant _DropdownModalContent<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.items != widget.items) {
+      _rebuildIndexMap();
+    }
+  }
+
+  void _rebuildIndexMap() {
+    _idToIndex = {
+      for (int i = 0; i < widget.items.length; i++) widget.getId(widget.items[i]): i,
+    };
   }
 
   @override
@@ -268,22 +291,20 @@ class _DropdownModalContentState<T> extends State<_DropdownModalContent<T>> {
             thumbColor: Colors.white.withValues(alpha: 0.28),
             radius: const Radius.circular(8),
             thickness: 4,
-            interactive: true,
+            interactive: false,
             thumbVisibility: isScrollable,
             child: ListView.builder(
               controller: _scrollController,
               itemExtent: _itemHeight,
               itemCount: widget.items.length,
               shrinkWrap: false,
-              // ClampingScrollPhysics provides instantaneous 1:1 tracking without sticky rubber-band resistance
-              physics: const ClampingScrollPhysics(),
+              physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              ),
               padding: EdgeInsets.zero,
               findChildIndexCallback: (Key key) {
                 if (key is ValueKey<String>) {
-                  final index = widget.items.indexWhere(
-                    (item) => widget.getId(item) == key.value,
-                  );
-                  return index >= 0 ? index : null;
+                  return _idToIndex[key.value];
                 }
                 return null;
               },
@@ -299,22 +320,18 @@ class _DropdownModalContentState<T> extends State<_DropdownModalContent<T>> {
                 return Padding(
                   key: ValueKey<String>(itemId),
                   padding: const EdgeInsets.symmetric(vertical: 2.0),
-                  child: Material(
-                    color: Colors.transparent,
-                    borderRadius: BorderRadius.circular(12),
-                    child: InkWell(
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        setState(() => _tempSelectedId = itemId);
-                        widget.onSelect(item);
-                      },
-                      borderRadius: BorderRadius.circular(12),
-                      splashColor: Colors.white.withValues(alpha: 0.12),
-                      highlightColor: Colors.white.withValues(alpha: 0.06),
-                      child: Ink(
-                        decoration: isSelected
-                            ? _selectedDecoration
-                            : _unselectedDecoration,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      setState(() => _tempSelectedId = itemId);
+                      widget.onSelect(item);
+                    },
+                    child: DecoratedBox(
+                      decoration: isSelected
+                          ? _selectedDecoration
+                          : _unselectedDecoration,
+                      child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 14),
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,

@@ -4,12 +4,13 @@
 [![Dart](https://img.shields.io/badge/Dart-3.12+-0175C2?logo=dart&logoColor=white)](https://dart.dev)
 [![Firebase](https://img.shields.io/badge/Firebase-Auth%20%7C%20Firestore-FFCA28?logo=firebase&logoColor=black)](https://firebase.google.com)
 [![Architecture](https://img.shields.io/badge/Architecture-Offline--First%20%7C%20Isolate--Driven-success)](https://flutter.dev)
-[![Tests](https://img.shields.io/badge/Tests-62%2F62%20Passing-brightgreen)](file:///test/)
-[![Download APK](https://img.shields.io/badge/Download-Android%20APK%20(v1.0.0)-00F5A0?logo=android&logoColor=black)](website/downloads/ducat-v1.0.0.apk)
+[![Tests](https://img.shields.io/badge/Tests-79%2F79%20Passing-brightgreen)](file:///test/)
+[![Version](https://img.shields.io/badge/Version-v1.5.0-7306DC)](pubspec.yaml)
+[![Download APK](https://img.shields.io/badge/Download-Android%20APK-00F5A0?logo=android&logoColor=black)](website/downloads/ducat-v1.0.0.apk)
 [![Website](https://img.shields.io/badge/Landing%20Page-Live%20HTML-00D9F5?logo=html5&logoColor=black)](website/index.html)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**Ducat** (My Money) is a state-of-the-art, offline-first personal wealth tracker built with **Flutter** and **Cloud Firestore**. Designed for absolute speed, privacy, and visual elegance, Ducat pairs a dark glassmorphic interface with an **on-device Natural Language Financial AI Assistant**, hardware-accelerated custom Canvas visualizations, dual-tier atomic storage, two-way CSV portability, and multi-currency support.
+**Ducat** (My Money) is an offline-first personal wealth tracker built with **Flutter**, **SQLite (`sqflite`)**, and **Cloud Firestore**. Designed for 120Hz speed, privacy, and visual clarity, Ducat pairs a **Midnight Amethyst** pitch-black & frosted-glass interface with an **on-device Natural Language Financial AI Assistant**, **Lent & Owed (IOU + Bad Debt)** tracking, **True Net Worth** analytics, **Android Bank SMS/RCS quick-add alerts**, custom Canvas charts, two-way CSV portability, and multi-currency support.
 
 > 🌐 **Landing Page & Direct APK Download**: Visit the landing page at [`website/index.html`](website/index.html) or run `python website/serve.py` to preview the interactive download portal locally!
 
@@ -24,9 +25,12 @@
   - [📊 Custom Canvas Analytics & Charts](#-custom-canvas-analytics--charts)
   - [🏦 Multi-Account Ledger & Inter-Account Transfers](#-multi-account-ledger--inter-account-transfers)
   - [🗂️ Dynamic Emoji-Validated Categories](#️-dynamic-emoji-validated-categories)
+  - [🤝 Lent & Owed (IOUs & Bad Debt Write-Off)](#-lent--owed-ious--bad-debt-write-off)
+  - [📲 Smart Bank Message Alerts (Android)](#-smart-bank-message-alerts-android)
+  - [🚀 Adaptive 120Hz Display & Feature Tour](#-adaptive-120hz-display--feature-tour)
   - [📥 Two-Way CSV Portability (Import & Export)](#-two-way-csv-portability-import--export)
   - [🌍 Multi-Currency & Locale-Aware Formatting](#-multi-currency--locale-aware-formatting)
-  - [🎨 Glassmorphism Design System](#-glassmorphism-design-system)
+  - [🎨 Midnight Amethyst & Frosted-Glass Design System](#-midnight-amethyst--frosted-glass-design-system)
   - [🔐 Authentication & Cloud Isolation](#-authentication--cloud-isolation)
 - [Architecture & Data Flow](#-architecture--data-flow)
 - [Tech Stack](#️-tech-stack)
@@ -44,10 +48,11 @@
 ## 🌟 Key Highlights
 
 - **100% Private On-Device AI**: Zero financial queries or transaction logs leave your device for AI processing. The natural language assistant runs in isolated Dart threads (`compute`) directly against your local ledger.
-- **Atomic File Persistence**: Transaction histories are written atomically via temporary staging files and isolated serialization, eliminating the Android 1MB `TransactionTooLargeException` Binder crash limit.
-- **Zero-Dependency Visualizations**: Concentric ring charts, touch-interactive trend graphs, and grouped bar charts are rendered with pure Flutter `CustomPainter` and Canvas APIs for 60/120 FPS buttery smoothness.
+- **SQLite (`O(1)`) Local Persistence + Firestore Sync**: Indexed SQLite (`ducat.db`) handles single-row upserts/deletes in constant time with automatic one-time migration from legacy JSON stores and offline Firestore delta queuing.
+- **True Net Worth & IOU Tracking**: Track money lent and borrowed per person with partial repayments, full settlement, optional account balance linking, and one-tap **Bad Debt** write-offs.
+- **Zero-Dependency Visualizations & 120Hz Tuning**: Pure Flutter `CustomPainter` charts, pitch-black feed cards, and automatic GPU/display detection (`DevicePerformanceHelper.kt` + `RefreshRateService`) for smooth 120Hz rendering.
+- **Smart Bank Alerts (Android)**: Detects bank debit, credit, and transfer SMS/RCS notifications with duplicate-alert suppression for 1-tap transaction prefill.
 - **Two-Way CSV Synchronization**: Full data ownership with delimiter auto-detection (`,`, `;`, `\t`, `|`), BOM stripping, and append/overwrite conflict handling.
-- **Real-Time Connectivity Lifecycle**: Auto-detects network restoration to flush queued offline deltas to Firestore with clear UI sync status badges.
 
 ---
 
@@ -60,10 +65,11 @@ Embedded directly in the Analytics screen, the **Financial AI Assistant** provid
 - **Natural Language Understanding**: Ask conversational questions or tap suggested quick-prompt pills:
   - *"Monthly expenses"*
   - *"Which category spending has been increased or decreased from last month?"*
-  - *"How much did I spend on food every month?"*
-  - *"Predict expenses category-wise next month"*
+  - *"All months rewards"* / *"How much did I spend on food every month?"*
+  - *"Who owes me?"* / *"How much do I owe?"*
   - *"Monthly savings"*
   - *"Show transactions above ₹1,000 this month"*
+- **Smart Category & Intent Matching**: Supports singular/plural category aliases (`reward`/`rewards`, `grants`, `food`) and disambiguates shared category names using context (`gifts received` vs `gifts given`).
 - **Predictive Forecasting**: Leverages historical spending velocities and weighted regressions to forecast month-end total outlay and next-month category-specific expenditures.
 - **Deep Financial Insights**: Automatically calculates percentage deltas, generates contextual advice bullets (e.g., spending spikes, savings ratios), and provides direct drill-down access to matching transactions with tap-to-inspect modals.
 - **Background Isolate Processing**: Heavy analytical computations execute in a dedicated Dart isolate via `compute()`, ensuring the UI never drops a single frame.
@@ -72,9 +78,9 @@ Embedded directly in the Analytics screen, the **Financial AI Assistant** provid
 
 Ducat is engineered to function flawlessly in planes, subways, or areas with zero connectivity.
 
-- **Dual-Tier Storage Strategy**:
-  - `SharedPreferences`: Stores lightweight configurations (user session, active currency, account order, sync timestamps).
-  - `File Store` (`transactions_store.json` via `path_provider`): Persists full transaction records using atomic write-to-temp-and-rename semantics (`.tmp` -> `.json`), completely immune to process interruption or power loss.
+- **SQLite + Preferences Storage Strategy**:
+  - **SQLite (`ducat.db` via `sqflite`)**: Stores `accounts`, `categories`, `transactions`, and `debts` with indexed queries (`idx_tx_date`, `idx_tx_cat_date`, `idx_debts_date`) and `O(1)` single-row `upsert`/`delete` operations. Includes an idempotent, verified one-time migration from legacy `transactions_store.json` / `SharedPreferences` while preserving queued deltas.
+  - **`SharedPreferences`**: Stores lightweight configurations (user session, active currency, sync timestamps, and pending delta queue).
 - **Offline Delta Queue**: Mutations made while offline are staged in `ls_pending_deltas` and reconciled automatically when connectivity is restored via `connectivity_plus`.
 - **Sync Status Indicator**: Real-time visual badge in the Profile header:
   - 🟢 **Cloud Synced**: All local changes match remote Firestore records.
@@ -86,6 +92,7 @@ Ducat is engineered to function flawlessly in planes, subways, or areas with zer
 
 Built without bulky third-party charting libraries for minimal bundle footprint and maximum control:
 
+- **Total Net Worth Pill**: Displays real-time Net Worth (`Account Balances + To Receive − You Owe`) at the top of Analytics.
 - **Animated Concentric Rings Chart**: Multi-ring donut chart visualizing category expense distribution with sweep entrance animations, percentage badges, and reactive ring selection.
 - **Interactive Trend Line Graph**: Displays historical expense and income trajectories across selectable windows (**1M**, **3M**, **6M**, **1Y**, **ALL**). Includes a touch scrubber (`_activeTrendNotifier`) for point-by-point inspection.
 - **Grouped Bar Charts**: Monthly comparison bars visualizing side-by-side cash inflow vs. cash outflow.
@@ -105,6 +112,24 @@ Built without bulky third-party charting libraries for minimal bundle footprint 
 - **Unicode Emoji Validation**: Enforces single-emoji icons using strict Unicode regex matching (`^[^\x00-\x7F\p{L}\p{N}\p{P}\p{Z}]+$`).
 - **Integrity Guard**: Checks category transaction counts before deletion to prevent orphaned transaction records.
 
+### 🤝 Lent & Owed (IOUs & Bad Debt Write-Off)
+
+- **Dedicated Mode Switcher**: Smoothly glide between **Accounts** and **Lent & Owed** inside the Accounts tab.
+- **Person-Grouped Ledger**: Track **I Lent** and **I Borrowed** entries per person with progress bars, **Pay Part**, **Settle**, **Settle All**, and **Show Settled** filtering.
+- **Optional Balance Linking**: Toggle **Update account balance** to automatically adjust the linked account balance when lending, borrowing, or settling.
+- **Bad Debt Write-Off**: Directly write off an unpaid **Lent** balance as a `Bad Debt` expense entry—updating **To Receive** and **Net Worth** immediately without double-deducting the linked account balance.
+
+### 📲 Smart Bank Message Alerts (Android)
+
+- **SMS & RCS Listener**: `BankNotificationListenerService` and `SmsBroadcastReceiver` (`BankMessageParser.kt`) parse debit, credit, and transfer bank alerts locally on-device.
+- **Duplicate Suppression**: Coalesces duplicate SMS + app-notification bank alerts occurring within seconds for the same amount.
+- **1-Tap Quick Add**: Tapping the notification opens Ducat prefilled with the detected amount, type, note, and account hint.
+
+### 🚀 Adaptive 120Hz Display & Feature Tour
+
+- **Hardware-Aware Refresh Rate**: `DevicePerformanceHelper.kt` inspects display `supportedModes`, GPU tier (`GL_RENDERER`), RAM, and Battery Saver state on Android (`API 23+`) so capable devices run at **120Hz** while budget GPUs / Battery Saver stay at **60Hz**.
+- **Interactive Login Tour**: `FeatureShowcaseOverlay` runs automatically on user login to walk through Dashboard, Quick Add, Accounts & Lent/Owed, Analytics & Net Worth, Ask Your Money AI, and Bank Alerts (also replayable anytime via **Replay App Tour** in Profile Settings).
+
 ### 📥 Two-Way CSV Portability (Import & Export)
 
 - **Smart Delimiter Detection**: Analyzes the first 10 rows to detect `,`, `;`, `\t`, or `|` delimiters.
@@ -118,11 +143,11 @@ Built without bulky third-party charting libraries for minimal bundle footprint 
 - **Locale-Aware Number Formatting**: Built-in support for Indian numbering formatting (`1,00,000.00` via `en_IN`) and standard international formats.
 - **Corrupted Symbol Self-Healing**: Includes an automatic migration script that repairs legacy encoding artifacts from earlier configurations.
 
-### 🎨 Glassmorphism Design System
+### 🎨 Midnight Amethyst & Frosted-Glass Design System
 
-- **Visual Theme**: Deep dark teal backdrop (`assets/dark_teal_bg.jpg`) layered with translucent cards.
-- **Real-Time Blur**: Custom `GlassCardWidget` and `GlassModalDialog` utilize `ui.ImageFilter.blur(sigmaX: 15, sigmaY: 15)` for authentic glassmorphism.
-- **Typography FOIT Prevention**: Pre-warms Google Fonts (`Fraunces`, `Castoro`, `Inter`) during app boot to prevent Flash of Unstyled/Invisible Text.
+- **Visual Theme**: Pure black perimeter (`#000000`) with a centered `#7306DC` / `#3B0A75` radial glow, paired with solid pitch-black cards (`15%` white borders) and `#00FF66` / `#FF2E43` / `#FFB020` semantic colors.
+- **Frosted Glass Accents**: `CustomTabBar`, `BaseModalDialog` popups, and Add Transaction controls use lightweight `sigma: 5` `BackdropFilter` blur (with `AppBackground` ticker paused during dropdown scrolls for smooth 120Hz performance).
+- **Typography**: `Castoro` screen titles paired with `Inter` UI/numeric typography, preloaded during boot to avoid FOIT.
 
 ### 🔐 Authentication & Cloud Isolation
 
@@ -157,8 +182,8 @@ graph TD
 
     subgraph Storage_Layer["💾 Local Storage (Offline-First)"]
         LOCAL_STORE["LocalStore Manager"]
-        FILE_STORE["Atomic File Store<br/>(transactions_store.json)"]
-        PREFS["SharedPreferences<br/>(Accounts, Settings, Deltas)"]
+        SQLITE_DB["SQLite Database<br/>(ducat.db via sqflite)"]
+        PREFS["SharedPreferences<br/>(Settings, Sync & Deltas)"]
     end
 
     subgraph Cloud_Layer["☁️ Cloud Backend"]
@@ -168,8 +193,8 @@ graph TD
 
     UI_Layer -->|Dispatches Actions| APP_PROVIDER
     APP_PROVIDER -->|Offloads Heavy Tasks| Compute_Layer
-    APP_PROVIDER -->|Reads / Writes| LOCAL_STORE
-    LOCAL_STORE --> FILE_STORE
+    APP_PROVIDER -->|Reads / Writes O(1)| LOCAL_STORE
+    LOCAL_STORE --> SQLITE_DB
     LOCAL_STORE --> PREFS
     CONN_LISTENER -->|Triggers on Reconnect| APP_PROVIDER
     APP_PROVIDER -->|Syncs Delta Queue| FIRESTORE
@@ -186,7 +211,7 @@ graph TD
 | **State Management** | [`provider ^6.1.5`](https://pub.dev/packages/provider) | Reactive dependency injection & state propagation |
 | **Cloud Database** | [`cloud_firestore ^6.6.0`](https://pub.dev/packages/cloud_firestore) | Remote multi-device document database |
 | **Authentication** | [`firebase_auth ^6.5.4`](https://pub.dev/packages/firebase_auth), [`google_sign_in ^6.2.1`](https://pub.dev/packages/google_sign_in) | Secure federated and credential-based login |
-| **Local Persistence** | [`path_provider ^2.1.6`](https://pub.dev/packages/path_provider), [`shared_preferences ^2.5.5`](https://pub.dev/packages/shared_preferences) | Dual-tier atomic file storage & settings cache |
+| **Local Persistence** | [`sqflite ^2.4.2`](https://pub.dev/packages/sqflite), [`path ^1.9.1`](https://pub.dev/packages/path), [`shared_preferences ^2.5.5`](https://pub.dev/packages/shared_preferences) | Indexed SQLite (`ducat.db`) `O(1)` storage & settings cache |
 | **Data Visualizations** | Custom Canvas / `CustomPainter` | Hardware-accelerated concentric rings, lines, and bar charts |
 | **AI Intelligence** | Custom On-Device Isolate Engine | Private Natural Language Understanding & predictive regression |
 | **Network Lifecycle** | [`connectivity_plus ^6.1.4`](https://pub.dev/packages/connectivity_plus) | Real-time offline-to-online transition triggers |
@@ -215,11 +240,13 @@ my_money_flutter/
 │   ├── providers/
 │   │   └── app_provider.dart        # Central ChangeNotifier, Firestore delta sync, account transfers
 │   ├── services/
+│   │   ├── bank_alert_service.dart  # MethodChannel bridge for bank SMS/RCS quick-add alerts
 │   │   ├── financial_ai_assistant.dart # On-device NLP engine, predictions, trend calculations
-│   │   └── local_store.dart         # Atomic file store, isolate JSON parser, delta queues
+│   │   ├── local_store.dart         # SQLite (ducat.db) persistence, legacy migration, delta queues
+│   │   └── refresh_rate_service.dart # Hardware-aware 120Hz/60Hz refresh rate management
 │   └── ui/
 │       ├── base/                    # Reusable base architectural widgets
-│       │   ├── base_card.dart       # GlassCardWidget & SolidCardWidget
+│       │   ├── base_card.dart       # Pitch-black GlassCardWidget & SolidCardWidget
 │       │   ├── base_dialog.dart     # Frosted glass popups & modal sheets
 │       │   ├── base_screen.dart     # Scaffold wrapper with safe area & background handling
 │       │   └── ui_factory.dart      # Standardized headers & empty-state placeholders
@@ -227,24 +254,31 @@ my_money_flutter/
 │       │   ├── add_transaction_form.dart # Modal sheet for Expense/Income/Transfer
 │       │   ├── ask_your_money_section.dart # AI query bar, suggestion chips, insight cards
 │       │   ├── charts.dart          # CustomPainter Concentric Rings, Trend Graph, Bar Chart
+│       │   ├── custom_tab_bar.dart  # Single-pass frosted glass floating navigation bar
 │       │   ├── dropdown_selector.dart # Frosted dropdown modal picker
+│       │   ├── feature_showcase_overlay.dart # Post-login interactive feature tour
 │       │   ├── floating_action_button.dart # Morphing quick-add FloatingActionButton
-│       │   ├── transaction_item.dart # Swipable/tapable transaction card
+│       │   ├── transaction_item.dart # Pitch-black entry card with long-press details
 │       │   └── validation_dialog.dart # Alert and confirmation dialogs
 │       └── screens/                 # Top-level screen views
-│           ├── app_navigator.dart   # Bottom navigation shell with tab state preservation
+│           ├── app_navigator.dart   # Lazy-mounted tab shell & feature tour integration
 │           ├── dashboard_screen.dart # 48-month horizon picker, balance cards, daily transactions
-│           ├── analytics_screen.dart # Category breakdown, burn rates, AI integration
-│           ├── accounts_screen.dart # Reorderable account cards, inter-account transfers
+│           ├── analytics_screen.dart # Net Worth, category breakdown, burn rates, AI integration
+│           ├── accounts_screen.dart # Reorderable account cards, transfers, Lent & Owed + Bad Debt
 │           ├── categories_screen.dart # Category CRUD with emoji validation
-│           ├── profile_screen.dart  # Sync status, currency selection, CSV import/export
+│           ├── profile_screen.dart  # Sync status, Bank Alerts, Replay Tour, CSV import/export
 │           ├── login_screen.dart    # Firebase authentication screen
 │           └── onboarding_screen.dart # Welcome & introduction walkthrough
-└── test/                            # Unit & widget test suites (62 tests)
+└── test/                            # Unit & widget test suites (79 tests)
+    ├── bank_alert_service_test.dart # TransactionPrefill safety & malformed payload tests
     ├── csv_parser_test.dart         # Tests for delimiters, BOM removal, quote handling
     ├── currency_format_test.dart    # Number formatting & symbol preservation tests
-    ├── financial_ai_assistant_test.dart # 33 NLP, prediction, and edge-case engine tests
-    ├── models_test.dart             # Model serialization & fallback parsing tests
+    ├── feature_showcase_test.dart   # Interactive tour step & tab-switching widget tests
+    ├── financial_ai_assistant_test.dart # 38 NLP, category, debt, and prediction engine tests
+    ├── loading_spinner_test.dart    # Cycle-completion animation tests
+    ├── local_store_test.dart        # SQLite CRUD, single-row ops, and JSON migration tests
+    ├── models_test.dart             # Model serialization & DebtModel tests
+    ├── refresh_rate_service_test.dart # Display/GPU/Battery Saver 120Hz/60Hz tests
     └── widget_test.dart             # Component layout & render tree tests
 ```
 
@@ -260,6 +294,7 @@ my_money_flutter/
 | `Account` | `id`, `name`, `balance`, `createdAt`, `position` | Individual account ledger with draggable order index. |
 | `TransactionModel` | `id`, `amount`, `type`, `categoryId`, `accountId`, `toAccountId`, `note`, `date` | Core financial record. `type` can be `expense`, `income`, or `transfer`. |
 | `CategoryModel` | `id`, `name`, `icon`, `type` | Classification item. `icon` is a single Unicode emoji; `type` is `expense` or `income`. |
+| `DebtModel` | `id`, `personName`, `amount`, `paidAmount`, `type`, `accountId`, `note`, `date`, `dueDate` | Lent/borrowed IOU tracker with `remainingAmount` and `isSettled`. |
 | `CurrencyModel` | `code`, `symbol`, `name` | Active currency settings (e.g., `USD`, `$`, `United States Dollar`). |
 
 ### Firestore Schema Layout
@@ -273,6 +308,8 @@ users/
     │   └── {accountId}: { name, balance, position, createdAt }
     ├── categories/
     │   └── {categoryId}: { name, icon, type }
+    ├── debts/
+    │   └── {debtId}: { personName, amount, paidAmount, type, accountId, note, date, dueDate }
     └── transactions/
         └── {transactionId}: { amount, type, categoryId, accountId, toAccountId, note, date }
 ```
@@ -370,8 +407,9 @@ flutter test test/models_test.dart
 
 ### Test Suite Breakdown
 
-- **`financial_ai_assistant_test.dart` (33 tests)**:
-  - Total spending and transaction counts
+- **`financial_ai_assistant_test.dart` (38 tests)**:
+  - Total spending, transaction counts, and singular/plural category matching
+  - Same-name category disambiguation (*gifts received* vs *gifts given*) and IOU/debt queries
   - Category spending queries with month-over-month deltas
   - Threshold filtering (e.g. *transactions above ₹1,000*)
   - Category-wise expense and income predictive forecasting
@@ -379,9 +417,14 @@ flutter test test/models_test.dart
   - Historical monthly series and savings calculations
   - Intent conflict guards (*"Food every month"* [Historical] vs *"Food next month"* [Prediction])
   - Graceful edge-case handling on blank or malformed inputs
+- **`local_store_test.dart`**: SQLite (`sqflite_common_ffi`) CRUD, `O(1)` single-row upserts/deletes, and atomic legacy JSON/`SharedPreferences` migration.
+- **`refresh_rate_service_test.dart`**: 120Hz/60Hz selection for display, GPU tier, and Battery Saver.
+- **`feature_showcase_test.dart`**: Post-login tour progression, tab-switching, and Skip/Finish flows.
+- **`bank_alert_service_test.dart`**: Malformed payload handling for `TransactionPrefill`.
 - **`csv_parser_test.dart`**: Delimiter detection (`,`, `;`, `\t`, `|`), quote handling, and BOM stripping.
 - **`currency_format_test.dart`**: Locale formatting and Indian numbering system verification.
-- **`models_test.dart`**: Null safety, factory constructors, and JSON serialization.
+- **`loading_spinner_test.dart`**: Smooth completion of active spinner cycles.
+- **`models_test.dart`**: Null safety, factory constructors, `DebtModel` calculations, and serialization.
 - **`widget_test.dart`**: Render tree integrity and navigation validation.
 
 ---

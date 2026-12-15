@@ -13,6 +13,7 @@ abstract class BaseModalDialog extends StatelessWidget {
   final Color? backgroundColor;
   final Color? borderColor;
   final double borderWidth;
+  final bool showCloseButton;
 
   const BaseModalDialog({
     super.key,
@@ -25,6 +26,7 @@ abstract class BaseModalDialog extends StatelessWidget {
     this.backgroundColor,
     this.borderColor,
     this.borderWidth = 1.5,
+    this.showCloseButton = false,
   });
 
   /// Abstract Method: Subclasses implement this to render specific modal content.
@@ -80,6 +82,22 @@ abstract class BaseModalDialog extends StatelessWidget {
             ),
           ),
         ),
+        if (showCloseButton)
+          Transform.translate(
+            offset: const Offset(6, -4),
+            child: GestureDetector(
+              onTap: () => Navigator.of(context).pop(),
+              behavior: HitTestBehavior.opaque,
+              child: Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.1),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.close, color: Colors.white, size: 18),
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -135,9 +153,18 @@ abstract class BaseModalDialog extends StatelessWidget {
     );
 
     if (blurSigma > 0) {
-      dialogBody = BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-        child: dialogBody,
+      dialogBody = Stack(
+        children: [
+          Positioned.fill(
+            child: RepaintBoundary(
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
+                child: const SizedBox.expand(),
+              ),
+            ),
+          ),
+          dialogBody,
+        ],
       );
     }
 
@@ -186,6 +213,7 @@ class GlassModalDialog extends BaseModalDialog {
     super.backgroundColor,
     super.borderColor,
     super.borderWidth = 1.5,
+    super.showCloseButton = false,
   });
 
   @override

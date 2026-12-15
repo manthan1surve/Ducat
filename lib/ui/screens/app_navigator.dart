@@ -10,6 +10,7 @@ import 'analytics_screen.dart';
 import 'accounts_screen.dart';
 import 'categories_screen.dart';
 import '../components/custom_tab_bar.dart';
+import '../components/feature_showcase_overlay.dart';
 import '../components/floating_action_button.dart';
 import '../components/loading_spinner.dart';
 import '../components/app_background.dart';
@@ -112,6 +113,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final showFeatureTour = context.select((AppProvider p) => p.shouldShowFeatureTour);
+
     return Scaffold(
       backgroundColor: AppColors.background,
       resizeToAvoidBottomInset: false,
@@ -191,6 +194,22 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
             ),
             // Layer 3: Floating Action Button
             const FloatingActionButtonMorph(),
+            // Layer 4: Post-First-Login Feature Showcase
+            if (showFeatureTour)
+              FeatureShowcaseOverlay(
+                onTabChanged: (index) {
+                  if (_currentIndex != index) {
+                    setState(() {
+                      _currentIndex = index;
+                      _visitedTabs.add(index);
+                    });
+                    FloatingActionButtonMorph.showNotifier.value = true;
+                  }
+                },
+                onFinish: () {
+                  context.read<AppProvider>().completeFeatureTour();
+                },
+              ),
           ],
       ),
     ),

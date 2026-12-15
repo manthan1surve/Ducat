@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../models/models.dart';
 import '../../providers/app_provider.dart';
 import '../../services/bank_alert_service.dart';
+import '../../services/refresh_rate_service.dart';
 import '../base/base_screen.dart';
 import '../base/base_card.dart';
 import '../base/base_dialog.dart';
@@ -62,6 +63,7 @@ class _ProfileScreenState extends BaseScreenState<ProfileScreen> with WidgetsBin
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _refreshAlertPermissions();
+      RefreshRateService.instance.refreshOnResume();
     }
   }
 
@@ -632,6 +634,70 @@ class _ProfileScreenState extends BaseScreenState<ProfileScreen> with WidgetsBin
                             await BankAlertService.instance.requestSmsPermission();
                             await _refreshAlertPermissions();
                           },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Container(
+                  height: 1,
+                  color: Colors.white.withValues(alpha: 0.08),
+                ),
+                const SizedBox(height: 14),
+                TactileScale(
+                  pressedScale: 0.97,
+                  onTap: () {
+                    context.read<AppProvider>().replayFeatureTour();
+                    Navigator.of(context).popUntil((route) => route.isFirst);
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF7306DC).withValues(alpha: 0.20),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: const Color(0xFF7306DC).withValues(alpha: 0.45),
+                            ),
+                          ),
+                          child: const Icon(
+                            Icons.explore_outlined,
+                            color: Colors.white,
+                            size: 18,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Replay App Tour',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'Walk through all features across tabs',
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.52),
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          color: Colors.white.withValues(alpha: 0.45),
                         ),
                       ],
                     ),

@@ -26,6 +26,7 @@ class AppProvider extends ChangeNotifier {
   List<DebtModel> debts = [];
   bool loading = true;
   bool hasSeenOnboarding = false;
+  bool shouldShowFeatureTour = false;
   CurrencyModel currency = CurrencyModel(code: 'USD', symbol: '\$', name: 'United States Dollar');
   DateTime currentDate = DateTime.now();
 
@@ -96,6 +97,7 @@ class AppProvider extends ChangeNotifier {
           photoPath = null;
         }
         final name = prefs.getString('profile_name_${firebaseUser.uid}');
+        shouldShowFeatureTour = !(prefs.getBool('has_seen_feature_tour_${firebaseUser.uid}') ?? false);
         user = AppUser(uid: firebaseUser.uid, email: firebaseUser.email ?? '', photoPath: photoPath, name: name);
         // Restore photo from Firestore if not present locally
         if (photoPath == null) {
@@ -104,6 +106,7 @@ class AppProvider extends ChangeNotifier {
         await _fetchUserData();
       } else {
         user = null;
+        shouldShowFeatureTour = false;
         accounts = [];
         transactions = [];
         categories = [];
@@ -142,6 +145,25 @@ class AppProvider extends ChangeNotifier {
     } catch (e) {
       debugPrint('Failed to save onboarding status: \$e');
     }
+  }
+
+  Future<void> completeFeatureTour() async {
+    shouldShowFeatureTour = false;
+    notifyListeners();
+    final uid = user?.uid;
+    if (uid == null) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('has_seen_feature_tour_$uid', true);
+    } catch (e) {
+      debugPrint('Failed to save feature tour status: $e');
+    }
+  }
+
+  Future<void> replayFeatureTour() async {
+    if (user == null) return;
+    shouldShowFeatureTour = true;
+    notifyListeners();
   }
 
   Future<void> _loadCurrency() async {
@@ -1387,6 +1409,7 @@ class AppProvider extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    final previousUid = user?.uid;
     try {
       loading = true;
       notifyListeners();
@@ -1404,6 +1427,12 @@ class AppProvider extends ChangeNotifier {
     } finally {
       loading = false;
       debts = [];
+      if (previousUid != null) {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.remove('has_seen_feature_tour_$previousUid');
+        } catch (_) {}
+      }
       // Clear local cache so the next user starts fresh.
       await LocalStore.clearAll();
       try {

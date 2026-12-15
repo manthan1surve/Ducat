@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -5,10 +6,12 @@ import 'package:provider/provider.dart';
 import 'core/app_logger.dart';
 import 'core/theme.dart';
 import 'providers/app_provider.dart';
+import 'services/refresh_rate_service.dart';
 import 'ui/screens/app_navigator.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  unawaited(RefreshRateService.instance.init());
 
   FlutterError.onError = (FlutterErrorDetails details) {
     FlutterError.presentError(details);

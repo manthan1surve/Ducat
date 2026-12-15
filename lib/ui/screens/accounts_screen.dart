@@ -140,32 +140,49 @@ class _AccountsScreenState extends BaseScreenState<AccountsScreen> {
         children: [
           _buildModeSwitcher(openDebtCount),
           const SizedBox(height: 18),
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 260),
-            switchInCurve: Curves.easeOutCubic,
-            switchOutCurve: Curves.easeInCubic,
-            transitionBuilder: (child, anim) {
-              return FadeTransition(
-                opacity: anim,
-                child: SlideTransition(
-                  position: Tween<Offset>(
-                    begin: const Offset(0, 0.02),
-                    end: Offset.zero,
-                  ).animate(anim),
-                  child: child,
-                ),
-              );
-            },
-            child: _showLentAndOwed
-                ? Column(
-                    key: const ValueKey('lent_owed_body'),
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: _buildLentAndOwedBody(context, debts, accounts, currency),
-                  )
-                : Column(
-                    key: const ValueKey('accounts_body'),
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
+          AnimatedSize(
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 300),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              layoutBuilder: (currentChild, previousChildren) {
+                return Stack(
+                  alignment: Alignment.topCenter,
+                  children: [
+                    ...previousChildren,
+                    ?currentChild,
+                  ],
+                );
+              },
+              transitionBuilder: (child, anim) {
+                final isLentBody = child.key == const ValueKey('lent_owed_body');
+                final beginOffset = isLentBody
+                    ? const Offset(0.06, 0)
+                    : const Offset(-0.06, 0);
+                return FadeTransition(
+                  opacity: anim,
+                  child: SlideTransition(
+                    position: Tween<Offset>(
+                      begin: beginOffset,
+                      end: Offset.zero,
+                    ).animate(anim),
+                    child: child,
+                  ),
+                );
+              },
+              child: _showLentAndOwed
+                  ? Column(
+                      key: const ValueKey('lent_owed_body'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: _buildLentAndOwedBody(context, debts, accounts, currency),
+                    )
+                  : Column(
+                      key: const ValueKey('accounts_body'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                       SolidCardWidget(
             borderRadius: 23.0,
             margin: const EdgeInsets.only(bottom: 30),
@@ -247,6 +264,7 @@ class _AccountsScreenState extends BaseScreenState<AccountsScreen> {
             ),
                     ],
                   ),
+            ),
           ),
         ],
       ),
