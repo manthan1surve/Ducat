@@ -39,6 +39,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('3 / 6'), findsOneWidget);
     expect(find.text('Accounts & Lent / Owed'), findsOneWidget);
+    expect(find.text('Tap Edit on Bank or Cash to set your current balance'), findsOneWidget);
     expect(tabChanges.last, 1);
 
     // Back returns to Step 2
@@ -53,7 +54,9 @@ void main() {
       await tester.pumpAndSettle();
     }
     expect(find.text('6 / 6'), findsOneWidget);
+    expect(find.text('CATEGORIES & SYNC'), findsOneWidget);
     expect(find.text('Categories, Alerts & Sync'), findsOneWidget);
+    expect(find.text('Pre-loaded Income & Expense categories ready to edit or expand'), findsOneWidget);
     expect(tabChanges.last, 3);
     expect(find.text('Get Started'), findsOneWidget);
 

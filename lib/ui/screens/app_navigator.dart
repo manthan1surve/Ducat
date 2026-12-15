@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme.dart';
+import '../../models/models.dart';
 import '../../providers/app_provider.dart';
 import '../../services/bank_alert_service.dart';
 import 'onboarding_screen.dart';
@@ -10,6 +11,7 @@ import 'analytics_screen.dart';
 import 'accounts_screen.dart';
 import 'categories_screen.dart';
 import '../components/custom_tab_bar.dart';
+import '../components/dropdown_selector.dart';
 import '../components/feature_showcase_overlay.dart';
 import '../components/floating_action_button.dart';
 import '../components/loading_spinner.dart';
@@ -88,6 +90,7 @@ class MainScreen extends StatefulWidget {
 class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   int _currentIndex = 0;
   final Set<int> _visitedTabs = {0};
+  bool _currencyPromptOpen = false;
 
   @override
   void initState() {
@@ -95,7 +98,38 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       BankAlertService.instance.init();
+      _maybeShowCurrencyPrompt();
     });
+  }
+
+  Future<void> _maybeShowCurrencyPrompt() async {
+    if (!mounted || _currencyPromptOpen) return;
+    final provider = context.read<AppProvider>();
+    if (!provider.shouldSelectCurrency) return;
+
+    _currencyPromptOpen = true;
+    try {
+      final selected = await showDropdownSelectorModal<Map<String, String>>(
+        context: context,
+        title: 'Select Currency',
+        subtitle: 'Choose your default currency to get started',
+        items: kSupportedCurrencies,
+        selectedItem: null,
+        getName: (c) => '${c['symbol']}  ${c['name']} (${c['code']})',
+        getId: (c) => c['id']!,
+        barrierDismissible: false,
+        showCloseButton: false,
+      );
+      if (mounted && selected != null) {
+        await provider.completeCurrencySelection(CurrencyModel(
+          code: selected['code']!,
+          symbol: selected['symbol']!,
+          name: selected['name']!,
+        ));
+      }
+    } finally {
+      _currencyPromptOpen = false;
+    }
   }
 
   @override
@@ -113,7 +147,11 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final showCurrencyPrompt = context.select((AppProvider p) => p.shouldSelectCurrency);
     final showFeatureTour = context.select((AppProvider p) => p.shouldShowFeatureTour);
+    if (showCurrencyPrompt && !_currencyPromptOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowCurrencyPrompt());
+    }
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -194,8 +232,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
             ),
             // Layer 3: Floating Action Button
             const FloatingActionButtonMorph(),
-            // Layer 4: Post-First-Login Feature Showcase
-            if (showFeatureTour)
+            // Layer 4: Post-First-Login Feature Showcase (shown after currency selection)
+            if (showFeatureTour && !showCurrencyPrompt)
               FeatureShowcaseOverlay(
                 onTabChanged: (index) {
                   if (_currentIndex != index) {

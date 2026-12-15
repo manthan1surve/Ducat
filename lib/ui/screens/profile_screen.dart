@@ -14,18 +14,6 @@ import '../components/dropdown_selector.dart';
 import '../components/loading_spinner.dart';
 import '../components/validation_dialog.dart';
 
-const _currencies = [
-  {'id': 'USD', 'name': 'USA',       'code': 'USD', 'symbol': '\$'},
-  {'id': 'INR', 'name': 'India',     'code': 'INR', 'symbol': '₹'},
-  {'id': 'GBP', 'name': 'UK',        'code': 'GBP', 'symbol': '£'},
-  {'id': 'EUR', 'name': 'Europe',    'code': 'EUR', 'symbol': '€'},
-  {'id': 'JPY', 'name': 'Japan',     'code': 'JPY', 'symbol': '¥'},
-  {'id': 'CAD', 'name': 'Canada',    'code': 'CAD', 'symbol': 'CA\$'},
-  {'id': 'AUD', 'name': 'Australia', 'code': 'AUD', 'symbol': 'A\$'},
-  {'id': 'AED', 'name': 'UAE',       'code': 'AED', 'symbol': 'د.إ'},
-  {'id': 'SGD', 'name': 'Singapore', 'code': 'SGD', 'symbol': 'S\$'},
-];
-
 class ProfileScreen extends BaseScreen {
   const ProfileScreen({super.key});
 
@@ -124,9 +112,9 @@ class _ProfileScreenState extends BaseScreenState<ProfileScreen> with WidgetsBin
     final currency = context.select((AppProvider p) => p.currency);
     final isSynced = context.select((AppProvider p) => p.isSynced);
 
-    final selectedCurrency = _currencies.firstWhere(
+    final selectedCurrency = kSupportedCurrencies.firstWhere(
       (c) => c['code'] == currency.code,
-      orElse: () => _currencies.first,
+      orElse: () => kSupportedCurrencies.first,
     );
 
     return SingleChildScrollView(
@@ -370,8 +358,8 @@ class _ProfileScreenState extends BaseScreenState<ProfileScreen> with WidgetsBin
 
                 DropdownSelector<Map<String, String>>(
                   label: 'Currency',
-                  items: _currencies.cast<Map<String, String>>(),
-                  selectedItem: selectedCurrency.cast<String, String>(),
+                  items: kSupportedCurrencies,
+                  selectedItem: selectedCurrency,
                   onSelect: (c) {
                     context.read<AppProvider>().updateCurrency(CurrencyModel(
                       code: c['code']!,

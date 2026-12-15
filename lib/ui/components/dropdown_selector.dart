@@ -31,46 +31,93 @@ class DropdownSelector<T> extends StatefulWidget {
   State<DropdownSelector<T>> createState() => _DropdownSelectorState<T>();
 }
 
+/// Displays the frosted-glass dropdown selection modal and returns the chosen item.
+Future<T?> showDropdownSelectorModal<T>({
+  required BuildContext context,
+  required String title,
+  required List<T> items,
+  required T? selectedItem,
+  required String Function(T) getName,
+  required String Function(T) getId,
+  String? Function(T)? getIcon,
+  bool barrierDismissible = true,
+  bool showCloseButton = true,
+  String? subtitle,
+}) async {
+  final prevBgPaused = AppBackground.isScrollingNotifier.value;
+  AppBackground.isScrollingNotifier.value = true;
+
+  try {
+    return await showSmoothModalDialog<T>(
+      context: context,
+      barrierDismissible: barrierDismissible,
+      duration: const Duration(milliseconds: 240),
+      barrierColor: Colors.black.withValues(alpha: 0.30),
+      builder: (dialogCtx) {
+        final listContent = _DropdownModalContent<T>(
+          items: items,
+          selectedItem: selectedItem,
+          onSelect: (item) {
+            Navigator.of(dialogCtx).pop(item);
+          },
+          getName: getName,
+          getId: getId,
+          getIcon: getIcon,
+        );
+
+        final dialog = GlassModalDialog(
+          title: title,
+          scrollableContent: false,
+          showCloseButton: showCloseButton,
+          blurSigma: 5.0,
+          backgroundColor: Colors.white.withValues(alpha: 0.05),
+          borderColor: Colors.white.withValues(alpha: 0.30),
+          borderWidth: 1.5,
+          content: subtitle == null
+              ? listContent
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.65),
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    listContent,
+                  ],
+                ),
+        );
+
+        return barrierDismissible
+            ? dialog
+            : PopScope(canPop: false, child: dialog);
+      },
+    );
+  } finally {
+    AppBackground.isScrollingNotifier.value = prevBgPaused;
+  }
+}
+
 class _DropdownSelectorState<T> extends State<DropdownSelector<T>> {
   bool _isOpen = false;
 
   Future<void> _showModal() async {
     HapticFeedback.lightImpact();
     setState(() => _isOpen = true);
-    final prevBgPaused = AppBackground.isScrollingNotifier.value;
-    AppBackground.isScrollingNotifier.value = true;
 
-    T? selected;
-    try {
-      selected = await showSmoothModalDialog<T>(
-        context: context,
-        duration: const Duration(milliseconds: 240),
-        barrierColor: Colors.black.withValues(alpha: 0.30),
-        builder: (dialogCtx) {
-          return GlassModalDialog(
-            title: widget.label ?? 'SELECT',
-            scrollableContent: false,
-            showCloseButton: true,
-            blurSigma: 5.0,
-            backgroundColor: Colors.white.withValues(alpha: 0.05),
-            borderColor: Colors.white.withValues(alpha: 0.30),
-            borderWidth: 1.5,
-            content: _DropdownModalContent<T>(
-              items: widget.items,
-              selectedItem: widget.selectedItem,
-              onSelect: (item) {
-                Navigator.of(dialogCtx).pop(item);
-              },
-              getName: widget.getName,
-              getId: widget.getId,
-              getIcon: widget.getIcon,
-            ),
-          );
-        },
-      );
-    } finally {
-      AppBackground.isScrollingNotifier.value = prevBgPaused;
-    }
+    final selected = await showDropdownSelectorModal<T>(
+      context: context,
+      title: widget.label ?? 'SELECT',
+      items: widget.items,
+      selectedItem: widget.selectedItem,
+      getName: widget.getName,
+      getId: widget.getId,
+      getIcon: widget.getIcon,
+    );
 
     if (mounted) {
       setState(() => _isOpen = false);

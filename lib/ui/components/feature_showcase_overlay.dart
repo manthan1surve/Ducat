@@ -30,7 +30,7 @@ const List<FeatureShowcaseStep> kDefaultFeatureShowcaseSteps = [
     badge: 'DASHBOARD',
     title: 'Quick Add & Timeline',
     description:
-        'Log expenses, income, or transfers in seconds with the + button, scrub across months, or search any transaction.',
+        'Log expenses, income, or transfers right away using your starter Bank & Cash accounts and ready-made categories.',
     highlights: [
       'Tap + to add Expense, Income, or Transfer',
       'Swipe the month timeline to jump between months',
@@ -57,11 +57,11 @@ const List<FeatureShowcaseStep> kDefaultFeatureShowcaseSteps = [
     badge: 'ACCOUNTS & IOU',
     title: 'Accounts & Lent / Owed',
     description:
-        'Manage all your bank and wallet balances, drag to reorder, and track money you lent or borrowed.',
+        'Your Bank and Cash accounts start at 0 — edit their opening balances anytime, drag to reorder, or track money you lent and borrowed.',
     highlights: [
+      'Tap Edit on Bank or Cash to set your current balance',
       'Switch between Accounts and Lent & Owed at the top',
       'Record partial repayments, settle up, or write off Bad Debt',
-      'Optional toggle updates your account balance automatically',
     ],
     icon: Icons.account_balance_wallet_outlined,
     accentColor: Color(0xFF00FF66),
@@ -94,13 +94,13 @@ const List<FeatureShowcaseStep> kDefaultFeatureShowcaseSteps = [
   ),
   FeatureShowcaseStep(
     tabIndex: 3,
-    badge: 'SMART AUTOMATION',
+    badge: 'CATEGORIES & SYNC',
     title: 'Categories, Alerts & Sync',
     description:
-        'Customize categories, auto-detect bank SMS/RCS alerts for 1-tap logging, import/export CSV, and stay synced offline-first.',
+        'Common Income & Expense categories are ready to use. Customize emojis, enable bank SMS/RCS alerts, and stay synced offline-first.',
     highlights: [
-      'Enable Bank Message Alerts in Profile Settings',
-      'Fast offline SQLite storage + automatic Firebase cloud sync',
+      'Pre-loaded Income & Expense categories ready to edit or expand',
+      'Enable Bank Alerts in Profile for 1-tap logging & cloud sync',
     ],
     icon: Icons.notifications_active_outlined,
     accentColor: Color(0xFFFFB020),
@@ -212,29 +212,36 @@ class _FeatureShowcaseOverlayState extends State<FeatureShowcaseOverlay> {
                               children: [
                               Row(
                                 children: [
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 5,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: step.accentColor.withValues(alpha: 0.18),
-                                      borderRadius: BorderRadius.circular(100),
-                                      border: Border.all(
-                                        color: step.accentColor.withValues(alpha: 0.45),
-                                      ),
-                                    ),
-                                    child: Text(
-                                      step.badge,
-                                      style: GoogleFonts.inter(
-                                        color: Colors.white,
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w700,
-                                        letterSpacing: 1.0,
+                                  Expanded(
+                                    child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 5,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: step.accentColor.withValues(alpha: 0.18),
+                                          borderRadius: BorderRadius.circular(100),
+                                          border: Border.all(
+                                            color: step.accentColor.withValues(alpha: 0.45),
+                                          ),
+                                        ),
+                                        child: Text(
+                                          step.badge,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: GoogleFonts.inter(
+                                            color: Colors.white,
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w700,
+                                            letterSpacing: 1.0,
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),
-                                  const Spacer(),
+                                  const SizedBox(width: 8),
                                   Text(
                                     '${_stepIndex + 1} / ${widget.steps.length}',
                                     style: GoogleFonts.inter(

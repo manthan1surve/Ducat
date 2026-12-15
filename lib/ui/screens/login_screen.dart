@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
+import '../../core/auth_errors.dart';
 import '../../core/theme.dart';
 import '../../providers/app_provider.dart';
 import '../base/base_screen.dart';
@@ -63,7 +64,7 @@ class _LoginScreenState extends BaseScreenState<LoginScreen> {
       }
     } catch (e) {
       if (!mounted) return;
-      showValidationDialog(context, isLogin ? 'Login failed: $e' : 'Registration failed: $e');
+      showValidationDialog(context, formatAuthError(e, isLogin: isLogin));
     } finally {
       if (mounted) {
         setState(() {
@@ -237,7 +238,7 @@ class _LoginScreenState extends BaseScreenState<LoginScreen> {
                     await Provider.of<AppProvider>(context, listen: false).signInWithGoogle();
                   } catch (e) {
                     if (!context.mounted) return;
-                    showValidationDialog(context, 'Login failed: $e');
+                    showValidationDialog(context, formatAuthError(e, isLogin: true));
                   }
                 },
               ),

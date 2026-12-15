@@ -27,6 +27,7 @@ class AppProvider extends ChangeNotifier {
   bool loading = true;
   bool hasSeenOnboarding = false;
   bool shouldShowFeatureTour = false;
+  bool shouldSelectCurrency = false;
   CurrencyModel currency = CurrencyModel(code: 'USD', symbol: '\$', name: 'United States Dollar');
   DateTime currentDate = DateTime.now();
 
@@ -107,6 +108,7 @@ class AppProvider extends ChangeNotifier {
       } else {
         user = null;
         shouldShowFeatureTour = false;
+        shouldSelectCurrency = false;
         accounts = [];
         transactions = [];
         categories = [];
@@ -164,6 +166,19 @@ class AppProvider extends ChangeNotifier {
     if (user == null) return;
     shouldShowFeatureTour = true;
     notifyListeners();
+  }
+
+  Future<void> completeCurrencySelection(CurrencyModel newCurrency) async {
+    shouldSelectCurrency = false;
+    await updateCurrency(newCurrency);
+    final uid = user?.uid;
+    if (uid == null) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('currency_selected_$uid', true);
+    } catch (e) {
+      debugPrint('Failed to save currency selection flag: $e');
+    }
   }
 
   Future<void> _loadCurrency() async {
@@ -278,16 +293,21 @@ class AppProvider extends ChangeNotifier {
       final debtsRef = _db.collection('users').doc(uid).collection('debts');
 
       // Pull user currency preference.
+      final prefs = await SharedPreferences.getInstance();
       final userDoc = await _db.collection('users').doc(uid).get().timeout(const Duration(seconds: 15));
-      if (userDoc.exists && userDoc.data() != null && userDoc.data()!.containsKey('currency')) {
-        final decoded = CurrencyModel.fromMap(userDoc.data()!['currency']);
+      final userData = userDoc.data();
+      final hasCloudCurrency = userDoc.exists && userData != null && userData.containsKey('currency');
+      final hasCloudStarterSeeded = userDoc.exists && userData?['starterSeeded'] == true;
+      if (hasCloudCurrency) {
+        final decoded = CurrencyModel.fromMap(userData['currency']);
         const fixedSymbols = {
           'INR': '₹', 'GBP': '£', 'EUR': '€', 'JPY': '¥', 'AED': 'د.إ',
         };
         final correctedSymbol = fixedSymbols[decoded.code] ?? decoded.symbol;
         currency = CurrencyModel(code: decoded.code, symbol: correctedSymbol, name: decoded.name);
-        final prefs = await SharedPreferences.getInstance();
         await prefs.setString('user_currency', json.encode(currency.toMap()));
+        await prefs.setBool('currency_selected_$uid', true);
+        shouldSelectCurrency = false;
       }
 
       final accountsSnap = await accountsRef.get().timeout(const Duration(seconds: 15));
@@ -300,11 +320,28 @@ class AppProvider extends ChangeNotifier {
       final catSnap   = results[1];
       final debtsSnap = results[2];
 
+      final hasAnyCloudData = accountsSnap.docs.isNotEmpty ||
+          transSnap.docs.isNotEmpty ||
+          catSnap.docs.isNotEmpty ||
+          debtsSnap.docs.isNotEmpty;
+
+      if (!hasCloudCurrency) {
+        final alreadySelected = prefs.getBool('currency_selected_$uid') ?? false;
+        shouldSelectCurrency = !hasAnyCloudData && !alreadySelected;
+      }
+
       accounts     = accountsSnap.docs.map((d) => Account.fromMap(d.id, d.data())).toList();
       transactions = transSnap.docs.map((d) => TransactionModel.fromMap(d.id, d.data())).toList();
       categories   = catSnap.docs.map((d) => CategoryModel.fromMap(d.id, d.data())).toList();
       debts        = debtsSnap.docs.map((d) => DebtModel.fromMap(d.id, d.data())).toList()
         ..sort((a, b) => b.date.compareTo(a.date));
+
+      final alreadySeededLocally = prefs.getBool('starter_seeded_$uid') ?? false;
+      if (!hasAnyCloudData && !hasCloudStarterSeeded && !alreadySeededLocally) {
+        await _seedStarterData(uid, prefs);
+      } else if (hasAnyCloudData && !alreadySeededLocally) {
+        await prefs.setBool('starter_seeded_$uid', true);
+      }
 
       _sortAccounts();
       loading = false;
@@ -317,6 +354,30 @@ class AppProvider extends ChangeNotifier {
       notifyListeners();
       rethrow;
     }
+  }
+
+  /// Seeds default Bank & Cash accounts (0 balance) and common categories once for brand-new users.
+  Future<void> _seedStarterData(String uid, SharedPreferences prefs) async {
+    final seed = buildStarterData(nextId: () => _db.collection('_').doc().id);
+    accounts = seed.accounts;
+    categories = seed.categories;
+
+    for (final acc in seed.accounts) {
+      _enqueueDelta('accounts', acc.id, 'set', acc.toMap());
+    }
+    for (final cat in seed.categories) {
+      _enqueueDelta('categories', cat.id, 'set', cat.toMap());
+    }
+    await prefs.setBool('starter_seeded_$uid', true);
+    try {
+      await _db.collection('users').doc(uid).set(
+        {'starterSeeded': true},
+        SetOptions(merge: true),
+      );
+    } catch (e) {
+      debugPrint('[AppProvider] Failed to mark starterSeeded in Firestore: $e');
+    }
+    _scheduleSyncToCloud();
   }
 
   /// Explicitly syncs local state with Firestore online.
@@ -925,34 +986,25 @@ class AppProvider extends ChangeNotifier {
       await _auth.signInWithCredential(credential);
     } catch (e) {
       debugPrint("Google Sign-In Error: $e");
+      rethrow;
     }
   }
 
   Future<void> signInWithEmailAndPassword(String email, String password) async {
     try {
-      loading = true;
-      notifyListeners();
       await _auth.signInWithEmailAndPassword(email: email, password: password);
     } catch (e) {
       debugPrint("Email Sign-In Error: $e");
       rethrow;
-    } finally {
-      loading = false;
-      notifyListeners();
     }
   }
 
   Future<void> signUpWithEmailAndPassword(String email, String password) async {
     try {
-      loading = true;
-      notifyListeners();
       await _auth.createUserWithEmailAndPassword(email: email, password: password);
     } catch (e) {
       debugPrint("Email Sign-Up Error: $e");
       rethrow;
-    } finally {
-      loading = false;
-      notifyListeners();
     }
   }
 

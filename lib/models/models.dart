@@ -139,6 +139,18 @@ class CurrencyModel {
   }
 }
 
+const List<Map<String, String>> kSupportedCurrencies = [
+  {'id': 'USD', 'name': 'USA',       'code': 'USD', 'symbol': '\$'},
+  {'id': 'INR', 'name': 'India',     'code': 'INR', 'symbol': '₹'},
+  {'id': 'GBP', 'name': 'UK',        'code': 'GBP', 'symbol': '£'},
+  {'id': 'EUR', 'name': 'Europe',    'code': 'EUR', 'symbol': '€'},
+  {'id': 'JPY', 'name': 'Japan',     'code': 'JPY', 'symbol': '¥'},
+  {'id': 'CAD', 'name': 'Canada',    'code': 'CAD', 'symbol': 'CA\$'},
+  {'id': 'AUD', 'name': 'Australia', 'code': 'AUD', 'symbol': 'A\$'},
+  {'id': 'AED', 'name': 'UAE',       'code': 'AED', 'symbol': 'د.إ'},
+  {'id': 'SGD', 'name': 'Singapore', 'code': 'SGD', 'symbol': 'S\$'},
+];
+
 /// Tracks money lent to someone ('lent' = they owe you) or borrowed from someone ('borrowed' = you owe them).
 class DebtModel {
   final String id;
@@ -220,4 +232,59 @@ class DebtModel {
       if (dueDate != null) 'dueDate': dueDate,
     };
   }
+}
+
+const List<String> kStarterAccountNames = ['Bank', 'Cash'];
+
+const List<({String name, String icon, String type})> kStarterCategorySpecs = [
+  // Common expense categories
+  (name: 'Food & Dining', icon: '🍔', type: 'expense'),
+  (name: 'Groceries', icon: '🛒', type: 'expense'),
+  (name: 'Transport', icon: '🚌', type: 'expense'),
+  (name: 'Shopping', icon: '🛍️', type: 'expense'),
+  (name: 'Bills & Utilities', icon: '⚡', type: 'expense'),
+  (name: 'Rent & Housing', icon: '🏠', type: 'expense'),
+  (name: 'Health', icon: '⚕️', type: 'expense'),
+  (name: 'Entertainment', icon: '🎮', type: 'expense'),
+  // Common income categories
+  (name: 'Salary', icon: '💰', type: 'income'),
+  (name: 'Freelance', icon: '💻', type: 'income'),
+  (name: 'Rewards & Cashback', icon: '🎁', type: 'income'),
+  (name: 'Other Income', icon: '💵', type: 'income'),
+];
+
+class StarterSeedData {
+  final List<Account> accounts;
+  final List<CategoryModel> categories;
+
+  const StarterSeedData({required this.accounts, required this.categories});
+}
+
+/// Builds default zero-balance Bank & Cash accounts and common Income/Expense
+/// categories for a brand-new user.
+StarterSeedData buildStarterData({
+  required String Function() nextId,
+  int? nowMs,
+}) {
+  final createdAt = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+  final accounts = [
+    for (int i = 0; i < kStarterAccountNames.length; i++)
+      Account(
+        id: nextId(),
+        name: kStarterAccountNames[i],
+        balance: 0.0,
+        createdAt: createdAt + i,
+        position: i,
+      ),
+  ];
+  final categories = [
+    for (final spec in kStarterCategorySpecs)
+      CategoryModel(
+        id: nextId(),
+        name: spec.name,
+        icon: spec.icon,
+        type: spec.type,
+      ),
+  ];
+  return StarterSeedData(accounts: accounts, categories: categories);
 }
