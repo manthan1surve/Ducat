@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:my_money_flutter/ui/components/loading_spinner.dart';
+import 'package:ducat/ui/components/loading_spinner.dart';
 
 void main() {
   testWidgets('LoadingSpinner completes current cycle before calling onFinishComplete', (tester) async {

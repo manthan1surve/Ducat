@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:my_money_flutter/services/refresh_rate_service.dart';
+import 'package:ducat/services/refresh_rate_service.dart';
 
 class _FakeRefreshRateBridge implements RefreshRateBridge {
   DisplayCapabilities caps;

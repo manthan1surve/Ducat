@@ -1,6 +1,6 @@
 {
-    "name": "my_money_flutter",
-    "short_name": "my_money_flutter",
+    "name": "ducat",
+    "short_name": "ducat",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

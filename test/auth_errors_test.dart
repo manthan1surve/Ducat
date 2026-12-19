@@ -1,6 +1,6 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:my_money_flutter/core/auth_errors.dart';
+import 'package:ducat/core/auth_errors.dart';
 
 void main() {
   group('formatAuthError', () {

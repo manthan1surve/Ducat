@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:my_money_flutter/ui/components/custom_tab_bar.dart';
-import 'package:my_money_flutter/ui/components/floating_action_button.dart';
+import 'package:ducat/ui/components/custom_tab_bar.dart';
+import 'package:ducat/ui/components/floating_action_button.dart';
 
 void main() {
   testWidgets('Stack with CustomTabBar and FloatingActionButtonMorph builds without ParentData errors', (WidgetTester tester) async {

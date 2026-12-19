@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:my_money_flutter/core/csv_parser.dart';
+import 'package:ducat/core/csv_parser.dart';
 
 void main() {
   group('CsvParser - cleanCsvString Tests', () {

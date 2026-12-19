@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:my_money_flutter/ui/components/feature_showcase_overlay.dart';
+import 'package:ducat/ui/components/feature_showcase_overlay.dart';
 
 void main() {
   testWidgets('FeatureShowcaseOverlay walks through all steps and switches tabs', (tester) async {

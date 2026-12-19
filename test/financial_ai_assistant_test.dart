@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:my_money_flutter/models/models.dart';
-import 'package:my_money_flutter/services/financial_ai_assistant.dart';
+import 'package:ducat/models/models.dart';
+import 'package:ducat/services/financial_ai_assistant.dart';
 
 void main() {
   group('FinancialAiAssistant Engine Tests', () {

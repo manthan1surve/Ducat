@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:my_money_flutter/core/currency_format.dart';
+import 'package:ducat/core/currency_format.dart';
 
 void main() {
   group('CurrencyFormat Extension Tests', () {

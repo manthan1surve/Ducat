@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:my_money_flutter/models/models.dart';
+import 'package:ducat/models/models.dart';
 
 void main() {
   group('buildStarterData', () {

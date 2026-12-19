@@ -224,7 +224,7 @@ graph TD
 ## 📁 Project Structure
 
 ```text
-my_money_flutter/
+ducat/
 ├── assets/                          # Static image & icon assets
 │   ├── dark_teal_bg.jpg             # Primary glassmorphism backdrop
 │   ├── google.png                   # Google OAuth button asset

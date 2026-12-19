@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:my_money_flutter/services/bank_alert_service.dart';
+import 'package:ducat/services/bank_alert_service.dart';
 
 void main() {
   group('TransactionPrefill & BankAlertService Safety Tests', () {
