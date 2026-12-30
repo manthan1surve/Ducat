@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import '../../core/currency_format.dart';
+import 'fluent_emoji.dart';
 class AnimatedConcentricRingsChart extends StatefulWidget {
   final List<Map<String, dynamic>> rings;
   final double size;
@@ -483,10 +484,7 @@ class _AnimatedPieChartState extends State<AnimatedPieChart>
         mainAxisSize: MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Text(
-            icon,
-            style: const TextStyle(fontSize: 18),
-          ),
+          FluentEmoji(icon, size: 22),
           const SizedBox(height: 1),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),

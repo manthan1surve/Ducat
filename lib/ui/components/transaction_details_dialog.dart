@@ -8,6 +8,7 @@ import '../../core/currency_format.dart';
 import '../base/base_dialog.dart';
 import '../base/micro_animations.dart';
 import 'floating_action_button.dart';
+import 'fluent_emoji.dart';
 import 'validation_dialog.dart';
 
 /// TransactionDetailsDialog refactored to inherit from OO BaseModalDialog.
@@ -223,7 +224,7 @@ class TransactionDetailsDialog extends BaseModalDialog {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(icon, style: const TextStyle(fontSize: 18)),
+                FluentEmoji(icon, size: 20),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(

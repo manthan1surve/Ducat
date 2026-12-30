@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../../models/models.dart';
 import '../../providers/app_provider.dart';
 import '../../core/currency_format.dart';
+import 'fluent_emoji.dart';
 import 'transaction_details_dialog.dart';
 
 /// Interactive TransactionItem component that triggers the Transaction Details Dialog
@@ -157,9 +158,9 @@ class _TransactionItemState extends State<TransactionItem> {
 
   Widget _buildLeading() {
     final isTransfer = widget.transaction.type == 'transfer';
-    return Text(
+    return FluentEmoji(
       isTransfer ? '🔄' : (widget.category?.icon ?? '📦'),
-      style: const TextStyle(fontSize: 24),
+      size: 28,
     );
   }
 

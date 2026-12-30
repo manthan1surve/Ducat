@@ -9,6 +9,7 @@ import '../../core/currency_format.dart';
 import '../../core/theme.dart';
 import '../../services/financial_ai_assistant.dart';
 import '../base/micro_animations.dart';
+import 'fluent_emoji.dart';
 import 'loading_spinner.dart';
 import 'transaction_details_dialog.dart';
 
@@ -795,7 +796,7 @@ class _AskYourMoneySectionState extends State<AskYourMoneySection> {
                   children: [
                     Row(
                       children: [
-                        Text(item.icon, style: const TextStyle(fontSize: 15)),
+                        FluentEmoji(item.icon, size: 18),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(

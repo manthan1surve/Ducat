@@ -10,6 +10,7 @@ import '../base/ui_factory.dart';
 import '../base/base_dialog.dart';
 import '../base/micro_animations.dart';
 import '../components/blur_button.dart';
+import '../components/fluent_emoji.dart';
 import '../components/validation_dialog.dart';
 
 class CategoriesScreen extends BaseScreen {
@@ -110,7 +111,10 @@ class _CategoriesScreenState extends BaseScreenState<CategoriesScreen> {
                 const SizedBox(height: 15),
                 _buildInput("Category Name (e.g., Groceries)", _nameController),
                 const SizedBox(height: 12),
-                _buildInput("Emoji Icon (e.g., 🛒)", _iconController),
+                _buildEmojiPickerField(
+                  controller: _iconController,
+                  onPick: () => _openEmojiPicker(_iconController, () => setState(() {})),
+                ),
                 const SizedBox(height: 16),
                 Center(
                   child: Container(
@@ -245,6 +249,81 @@ class _CategoriesScreenState extends BaseScreenState<CategoriesScreen> {
     );
   }
 
+  Widget _buildEmojiPickerField({
+    required TextEditingController controller,
+    required VoidCallback onPick,
+  }) {
+    final currentIcon = controller.text.trim();
+    final hasIcon = currentIcon.isNotEmpty;
+
+    return TactileScale(
+      pressedScale: 0.97,
+      onTap: onPick,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 16),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.05),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (hasIcon) ...[
+              FluentEmoji(currentIcon, size: 24),
+              const SizedBox(width: 10),
+              Text(
+                'Change Icon',
+                style: GoogleFonts.inter(
+                  color: Colors.white,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ] else ...[
+              Icon(
+                Icons.add_reaction_outlined,
+                color: Colors.white.withValues(alpha: 0.6),
+                size: 20,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                'Choose Fluent Emoji Icon',
+                style: GoogleFonts.inter(
+                  color: Colors.white.withValues(alpha: 0.55),
+                  fontSize: 14,
+                ),
+              ),
+            ],
+            const Spacer(),
+            Icon(
+              Icons.keyboard_arrow_down_rounded,
+              color: Colors.white.withValues(alpha: 0.45),
+              size: 18,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openEmojiPicker(
+    TextEditingController controller,
+    VoidCallback onChanged,
+  ) async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final picked = await showSmoothModalDialog<String>(
+      context: context,
+      builder: (dialogCtx) => _FluentEmojiPickerDialog(
+        selectedEmoji: controller.text.trim(),
+      ),
+    );
+    if (picked != null && picked.isNotEmpty) {
+      controller.text = picked;
+      onChanged();
+    }
+  }
+
   void _showEditCategoryDialog(CategoryModel cat, AppProvider provider) {
     final TextEditingController nameCtrl = TextEditingController(text: cat.name);
     final TextEditingController iconCtrl = TextEditingController(text: cat.icon);
@@ -252,51 +331,61 @@ class _CategoriesScreenState extends BaseScreenState<CategoriesScreen> {
     showSmoothModalDialog(
       context: context,
       builder: (context) {
-        return GlassModalDialog(
-          title: 'Edit Category',
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _buildInput("Category Name", nameCtrl),
-              const SizedBox(height: 15),
-              _buildInput("Emoji Icon", iconCtrl),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text('Cancel', style: GoogleFonts.inter(color: Colors.white70)),
-            ),
-            TextButton(
-              onPressed: () async {
-                FocusManager.instance.primaryFocus?.unfocus();
-                final name = nameCtrl.text.trim();
-                final icon = iconCtrl.text.trim();
-                if (name.isEmpty || icon.isEmpty) {
-                  _showValidationDialog('Name and icon cannot be empty.');
-                  return;
-                }
-                if (!_emojiRegex.hasMatch(icon)) {
-                  _showValidationDialog('Please enter exactly one valid emoji for the icon.');
-                  return;
-                }
-                
-                try {
-                  provider.updateCategory(cat.id, name, icon, cat.type);
-                  if (context.mounted) {
-                    Navigator.pop(context);
-                    showSuccessNotification(
-                      context,
-                      'Category "$icon $name" Updated',
-                    );
-                  }
-                } catch (e) {
-                  _showValidationDialog(e.toString());
-                }
-              },
-              child: Text('Save', style: GoogleFonts.inter(color: Colors.white)),
-            ),
-          ],
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return GlassModalDialog(
+              title: 'Edit Category',
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _buildInput("Category Name", nameCtrl),
+                  const SizedBox(height: 15),
+                  _buildEmojiPickerField(
+                    controller: iconCtrl,
+                    onPick: () => _openEmojiPicker(
+                      iconCtrl,
+                      () => setDialogState(() {}),
+                    ),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: Text('Cancel', style: GoogleFonts.inter(color: Colors.white70)),
+                ),
+                TextButton(
+                  onPressed: () async {
+                    FocusManager.instance.primaryFocus?.unfocus();
+                    final name = nameCtrl.text.trim();
+                    final icon = iconCtrl.text.trim();
+                    if (name.isEmpty || icon.isEmpty) {
+                      _showValidationDialog('Name and icon cannot be empty.');
+                      return;
+                    }
+                    if (!_emojiRegex.hasMatch(icon)) {
+                      _showValidationDialog('Please enter exactly one valid emoji for the icon.');
+                      return;
+                    }
+
+                    try {
+                      provider.updateCategory(cat.id, name, icon, cat.type);
+                      if (context.mounted) {
+                        Navigator.pop(context);
+                        showSuccessNotification(
+                          context,
+                          'Category "$icon $name" Updated',
+                        );
+                      }
+                    } catch (e) {
+                      _showValidationDialog(e.toString());
+                    }
+                  },
+                  child: Text('Save', style: GoogleFonts.inter(color: Colors.white)),
+                ),
+              ],
+            );
+          },
         );
       },
     );
@@ -512,10 +601,7 @@ class _CategoryItemWidgetState extends State<_CategoryItemWidget>
                     ),
                     child: Row(
                       children: [
-                        Text(
-                          widget.category.icon,
-                          style: const TextStyle(fontSize: 22),
-                        ),
+                        FluentEmoji(widget.category.icon, size: 26),
                         const SizedBox(width: 14),
                         Expanded(
                           child: Text(
@@ -584,4 +670,163 @@ class _CategoryItemWidgetState extends State<_CategoryItemWidget>
     );
   }
 }
+
+// ─── Fluent Emoji Picker Modal ───────────────────────────────────────────────
+
+class _FluentEmojiPickerDialog extends StatefulWidget {
+  final String selectedEmoji;
+
+  const _FluentEmojiPickerDialog({required this.selectedEmoji});
+
+  @override
+  State<_FluentEmojiPickerDialog> createState() =>
+      _FluentEmojiPickerDialogState();
+}
+
+class _FluentEmojiPickerDialogState extends State<_FluentEmojiPickerDialog> {
+  final TextEditingController _customController = TextEditingController();
+
+  @override
+  void dispose() {
+    _customController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final maxHeight = MediaQuery.sizeOf(context).height * 0.50;
+
+    return GlassModalDialog(
+      title: 'Choose Icon',
+      showCloseButton: true,
+      scrollableContent: false,
+      padding: const EdgeInsets.all(20),
+      content: SizedBox(
+        height: maxHeight,
+        width: double.maxFinite,
+        child: Column(
+          children: [
+            Expanded(
+              child: ListView.builder(
+                padding: EdgeInsets.zero,
+                physics: const BouncingScrollPhysics(),
+                itemCount: kFluentEmojiGroups.length,
+                itemBuilder: (context, groupIndex) {
+                  final group = kFluentEmojiGroups[groupIndex];
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(left: 4, bottom: 8),
+                          child: Text(
+                            group.label,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.45),
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: 1.2,
+                            ),
+                          ),
+                        ),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: group.emojis.map((emoji) {
+                            final isSelected = emoji == widget.selectedEmoji;
+                            return TactileScale(
+                              pressedScale: 0.88,
+                              onTap: () => Navigator.of(context).pop(emoji),
+                              child: Container(
+                                width: 48,
+                                height: 48,
+                                decoration: BoxDecoration(
+                                  color: isSelected
+                                      ? Colors.white.withValues(alpha: 0.16)
+                                      : Colors.white.withValues(alpha: 0.05),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: isSelected
+                                        ? Colors.white.withValues(alpha: 0.55)
+                                        : Colors.white.withValues(alpha: 0.10),
+                                    width: isSelected ? 1.5 : 1.0,
+                                  ),
+                                ),
+                                alignment: Alignment.center,
+                                child: FluentEmoji(emoji, size: 28),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.05),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.12),
+                      ),
+                    ),
+                    child: TextField(
+                      controller: _customController,
+                      textAlign: TextAlign.center,
+                      style: GoogleFonts.inter(
+                        color: Colors.white,
+                        fontSize: 14,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: 'Or paste custom emoji',
+                        hintStyle: GoogleFonts.inter(
+                          color: Colors.white.withValues(alpha: 0.4),
+                          fontSize: 13,
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          vertical: 10,
+                          horizontal: 12,
+                        ),
+                        border: InputBorder.none,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: () {
+                    final custom = _customController.text.trim();
+                    if (custom.isNotEmpty) {
+                      Navigator.of(context).pop(custom);
+                    }
+                  },
+                  style: TextButton.styleFrom(
+                    backgroundColor: Colors.white.withValues(alpha: 0.12),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 11,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: const Text('Use'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 

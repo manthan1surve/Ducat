@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../base/base_dialog.dart';
 import '../base/micro_animations.dart';
 import 'app_background.dart';
+import 'fluent_emoji.dart';
 
 class DropdownSelector<T> extends StatefulWidget {
   final String? label;
@@ -40,6 +41,7 @@ Future<T?> showDropdownSelectorModal<T>({
   required String Function(T) getName,
   required String Function(T) getId,
   String? Function(T)? getIcon,
+  ValueChanged<T>? onItemSelected,
   bool barrierDismissible = true,
   bool showCloseButton = true,
   String? subtitle,
@@ -51,13 +53,14 @@ Future<T?> showDropdownSelectorModal<T>({
     return await showSmoothModalDialog<T>(
       context: context,
       barrierDismissible: barrierDismissible,
-      duration: const Duration(milliseconds: 240),
+      duration: const Duration(milliseconds: 160),
       barrierColor: Colors.black.withValues(alpha: 0.30),
       builder: (dialogCtx) {
         final listContent = _DropdownModalContent<T>(
           items: items,
           selectedItem: selectedItem,
           onSelect: (item) {
+            onItemSelected?.call(item);
             Navigator.of(dialogCtx).pop(item);
           },
           getName: getName,
@@ -109,6 +112,7 @@ class _DropdownSelectorState<T> extends State<DropdownSelector<T>> {
     HapticFeedback.lightImpact();
     setState(() => _isOpen = true);
 
+    bool didSelect = false;
     final selected = await showDropdownSelectorModal<T>(
       context: context,
       title: widget.label ?? 'SELECT',
@@ -117,11 +121,15 @@ class _DropdownSelectorState<T> extends State<DropdownSelector<T>> {
       getName: widget.getName,
       getId: widget.getId,
       getIcon: widget.getIcon,
+      onItemSelected: (item) {
+        didSelect = true;
+        widget.onSelect(item);
+      },
     );
 
     if (mounted) {
       setState(() => _isOpen = false);
-      if (selected != null) {
+      if (!didSelect && selected != null) {
         widget.onSelect(selected);
       }
     }
@@ -150,71 +158,89 @@ class _DropdownSelectorState<T> extends State<DropdownSelector<T>> {
                 ),
               ),
             ),
-          TactileScale(
-            pressedScale: 0.97,
-            onTap: _showModal,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(14),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  curve: Curves.easeOut,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.05),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: _isOpen
-                          ? Colors.white.withValues(alpha: 0.45)
-                          : Colors.white.withValues(alpha: 0.30),
-                      width: 1.5,
+          RepaintBoundary(
+            child: TactileScale(
+              pressedScale: 0.97,
+              onTap: _showModal,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.28),
+                      offset: const Offset(0, 6),
+                      blurRadius: 18,
                     ),
-                  ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Expanded(
-                    child: Row(
-                      children: [
-                        if (icon != null && icon.isNotEmpty) ...[
-                          Text(
-                            icon,
-                            style: const TextStyle(fontSize: 16),
-                          ),
-                          const SizedBox(width: 8),
-                        ],
-                        Flexible(
-                          child: Text(
-                            selectedItem != null
-                                ? widget.getName(selectedItem)
-                                : widget.placeholder,
-                            style: TextStyle(
-                              color: selectedItem != null
-                                  ? Colors.white
-                                  : Colors.white.withValues(alpha: 0.3),
-                              fontSize: 15,
-                            ),
-                            overflow: TextOverflow.ellipsis,
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: Stack(
+                    children: [
+                      Positioned.fill(
+                        child: BackdropFilter(
+                          filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
+                          child: const SizedBox.expand(),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 14),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.05),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: _isOpen
+                                ? Colors.white.withValues(alpha: 0.45)
+                                : Colors.white.withValues(alpha: 0.30),
+                            width: 1.5,
                           ),
                         ),
-                      ],
-                    ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  if (icon != null && icon.isNotEmpty) ...[
+                                    FluentEmoji(icon, size: 20),
+                                    const SizedBox(width: 8),
+                                  ],
+                                  Flexible(
+                                    child: Text(
+                                      selectedItem != null
+                                          ? widget.getName(selectedItem)
+                                          : widget.placeholder,
+                                      style: TextStyle(
+                                        color: selectedItem != null
+                                            ? Colors.white
+                                            : Colors.white
+                                                .withValues(alpha: 0.3),
+                                        fontSize: 15,
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            AnimatedRotation(
+                              turns: _isOpen ? 0.5 : 0.0,
+                              duration: const Duration(milliseconds: 140),
+                              curve: Curves.easeInOut,
+                              child: Icon(
+                                Icons.keyboard_arrow_down,
+                                color: _isOpen
+                                    ? Colors.white
+                                    : Colors.white.withValues(alpha: 0.4),
+                                size: 18,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                  AnimatedRotation(
-                    turns: _isOpen ? 0.5 : 0.0,
-                    duration: const Duration(milliseconds: 200),
-                    curve: Curves.easeInOut,
-                    child: Icon(
-                      Icons.keyboard_arrow_down,
-                      color: _isOpen
-                          ? Colors.white
-                          : Colors.white.withValues(alpha: 0.4),
-                      size: 18,
-                    ),
-                  ),
-                ],
-              ),
                 ),
               ),
             ),
@@ -318,7 +344,7 @@ class _DropdownModalContentState<T> extends State<_DropdownModalContent<T>> {
     final isScrollable = totalHeight > maxHeight;
 
     // RepaintBoundary isolates the scrolling list onto its own GPU layer,
-    // preventing the parent GlassModalDialog's 12px BackdropFilter from
+    // preventing the parent GlassModalDialog's 5px BackdropFilter from
     // re-filtering the background on every single scroll frame.
     return RepaintBoundary(
       child: SizedBox(
@@ -371,7 +397,6 @@ class _DropdownModalContentState<T> extends State<_DropdownModalContent<T>> {
                     behavior: HitTestBehavior.opaque,
                     onTap: () {
                       HapticFeedback.selectionClick();
-                      setState(() => _tempSelectedId = itemId);
                       widget.onSelect(item);
                     },
                     child: DecoratedBox(
@@ -387,10 +412,7 @@ class _DropdownModalContentState<T> extends State<_DropdownModalContent<T>> {
                               child: Row(
                                 children: [
                                   if (icon != null && icon.isNotEmpty) ...[
-                                    Text(
-                                      icon,
-                                      style: const TextStyle(fontSize: 18),
-                                    ),
+                                    FluentEmoji(icon, size: 22),
                                     const SizedBox(width: 12),
                                   ],
                                   Expanded(

@@ -14,6 +14,7 @@ import '../base/base_card.dart';
 import '../base/micro_animations.dart';
 import '../components/loading_spinner.dart';
 import '../components/charts.dart';
+import '../components/fluent_emoji.dart';
 import '../components/ask_your_money_section.dart';
 import '../../core/currency_format.dart';
 
@@ -890,10 +891,7 @@ class _AnalyticsScreenState extends BaseScreenState<AnalyticsScreen> {
                                               shape: BoxShape.circle,
                                             ),
                                             alignment: Alignment.center,
-                                            child: Text(
-                                              icon,
-                                              style: const TextStyle(fontSize: 20),
-                                            ),
+                                            child: FluentEmoji(icon, size: 24),
                                           ),
                                           const SizedBox(width: 10),
                                           // Middle section: name, amount, progress bar

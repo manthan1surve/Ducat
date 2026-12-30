@@ -177,9 +177,9 @@ abstract class BaseModalDialog extends StatelessWidget {
           borderRadius: BorderRadius.circular(borderRadius),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.45),
-              blurRadius: 28,
-              spreadRadius: 2,
+              color: Colors.black.withValues(alpha: 0.35),
+              blurRadius: 24,
+              spreadRadius: 0,
               offset: const Offset(0, 8),
             ),
           ],
@@ -231,7 +231,7 @@ Future<T?> showSmoothModalDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   bool barrierDismissible = true,
-  Duration duration = const Duration(milliseconds: 240),
+  Duration duration = const Duration(milliseconds: 160),
   Color? barrierColor,
 }) {
   return showGeneralDialog<T>(
@@ -245,14 +245,11 @@ Future<T?> showSmoothModalDialog<T>({
       final curve = CurvedAnimation(
         parent: animation,
         curve: Curves.easeOutCubic,
-        reverseCurve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeInCubic,
       );
-      return FadeTransition(
-        opacity: curve,
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.93, end: 1.0).animate(curve),
-          child: child,
-        ),
+      return ScaleTransition(
+        scale: Tween<double>(begin: 0.94, end: 1.0).animate(curve),
+        child: child,
       );
     },
   );
