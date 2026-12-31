@@ -5,7 +5,7 @@
 [![Firebase](https://img.shields.io/badge/Firebase-Auth%20%7C%20Firestore-FFCA28?logo=firebase&logoColor=black)](https://firebase.google.com)
 [![Architecture](https://img.shields.io/badge/Architecture-Offline--First%20%7C%20Isolate--Driven-success)](https://flutter.dev)
 [![Tests](https://img.shields.io/badge/Tests-79%2F79%20Passing-brightgreen)](file:///test/)
-[![Version](https://img.shields.io/badge/Version-v1.5.0-7306DC)](pubspec.yaml)
+[![Version](https://img.shields.io/badge/Version-v1.7.0-7306DC)](pubspec.yaml)
 [![Download APK](https://img.shields.io/badge/Download-Android%20APK-00F5A0?logo=android&logoColor=black)](website/downloads/ducat-v1.0.0.apk)
 [![Website](https://img.shields.io/badge/Landing%20Page-Live%20HTML-00D9F5?logo=html5&logoColor=black)](website/index.html)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
