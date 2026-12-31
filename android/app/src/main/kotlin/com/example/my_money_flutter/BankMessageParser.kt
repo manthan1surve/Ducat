@@ -10,7 +10,8 @@ data class ParsedBankMessage(
     val accountHint: String,
     val note: String,
     val rawText: String,
-    val timestampMs: Long
+    val timestampMs: Long,
+    val refId: String = ""
 ) {
     val defaultTransactionType: String
         get() = when (kind) {
@@ -21,7 +22,13 @@ data class ParsedBankMessage(
 
 object BankMessageParser {
     private val otpOrSpamRegex = Regex(
-        """\b(otp|one\s*time\s*password|verification\s*code|login\s*code|cvv|pin\s*is)\b""",
+        """\b(otp|one\s*time\s*password|verification\s*code|login\s*code|cvv|pin\s*is|offer|cashback|discount|coupon|voucher|promo(?:code)?|flat\s+off|up\s*to|scratch\s*card|reward\s*points|pre-?approved|eligible\s+for|apply\s+now|instant\s+loan|loan\s+offer|credit\s+limit|collect\s+request|requested\s+(?:rs|inr|₹)|pay\s+now|due\s+(?:on|soon|today)|bill\s+(?:is\s+)?due|reminder|auto-?pay\s+reminder|failed|declined|unsuccessful|rejected|cancelled|canceled|insufficient|e-?statement|newsletter|unsubscribe|order\s+confirmed)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    // Strong evidence that a message is an actual bank/UPI transaction rather than casual text or promo.
+    private val bankAnchorRegex = Regex(
+        """\b(a/c|ac\s*(?:no|x|\*|\d)|acct|account|card\s*(?:no|x|\*|\d|ending)|upi|imps|neft|rtgs|utr|rrn|txn|ref\s*(?:no|#|:)?|vpa|bank|wallet)\b|upi/(?:debit|credit)|\b(?:debited\s+from|credited\s+to|withdrawn\s+from|received\s+in|deposited\s+(?:in|to)|spent\s+(?:on|at))\b""",
         RegexOption.IGNORE_CASE
     )
 
@@ -56,6 +63,12 @@ object BankMessageParser {
         Pattern.CASE_INSENSITIVE
     )
 
+    // Extracts 10–18 digit UPI / IMPS / NEFT / bank reference numbers (UTR / RRN / Ref).
+    private val refIdRegex = Pattern.compile(
+        """(?:upi/(?:debit|credit)/|(?:ref|utr|rrn|txn|txnid|upi\s*ref)\s*(?:no\.?|id|#|:|\s)\s*)([A-Za-z0-9]{10,18})\b""",
+        Pattern.CASE_INSENSITIVE
+    )
+
     // Order matters: check "sent" BEFORE "debit" because messages like
     // "Sent Rs.1350.00 from NKGSB Bank A/C X544 ... UPI/DEBIT/..." contain both.
     private val sentRegex = Regex(
@@ -71,17 +84,25 @@ object BankMessageParser {
         RegexOption.IGNORE_CASE
     )
 
-    private const val DEDUP_WINDOW_MS = 120_000L
-    private const val BURST_DEDUP_WINDOW_MS = 15_000L
+    // 10 min window for duplicate SMS + bank push when no distinct ref ID is present.
+    private const val DEDUP_WINDOW_MS = 600_000L
+    // 24 hour window for identical UPI/UTR/RRN reference IDs.
+    private const val REF_DEDUP_WINDOW_MS = 86_400_000L
+    // 20 sec burst echo window (same amount across SMS broadcast + notification listener).
+    private const val BURST_DEDUP_WINDOW_MS = 20_000L
     private const val DEDUP_PREFS_NAME = "ducat_bank_dedup_prefs"
     private const val KEY_RECENT_ENTRIES = "recent_entries"
-    private val recentMessages = object : LinkedHashMap<String, Long>(32, 0.75f, true) {
+    private val recentMessages = object : LinkedHashMap<String, Long>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean {
-            return size > 50
+            return size > 120
         }
     }
 
-    fun parse(rawText: String, timestampMs: Long = System.currentTimeMillis()): ParsedBankMessage? {
+    fun parse(
+        rawText: String,
+        timestampMs: Long = System.currentTimeMillis(),
+        requireBankAnchor: Boolean = true
+    ): ParsedBankMessage? {
         val text = rawText.trim()
         if (text.isEmpty()) return null
         if (otpOrSpamRegex.containsMatchIn(text)) return null
@@ -89,6 +110,10 @@ object BankMessageParser {
         val cleanedForAmount = text
             .replace(notYouRegex, "")
             .replace(balanceClauseRegex, "")
+
+        if (requireBankAnchor && !bankAnchorRegex.containsMatchIn(cleanedForAmount)) {
+            return null
+        }
 
         val kind = when {
             sentRegex.containsMatchIn(cleanedForAmount) -> "sent"
@@ -102,6 +127,7 @@ object BankMessageParser {
 
         val accountHint = extractAccountHint(text)
         val note = extractNote(cleanedForAmount, kind)
+        val refId = extractRefId(text)
 
         return ParsedBankMessage(
             kind = kind,
@@ -109,7 +135,8 @@ object BankMessageParser {
             accountHint = accountHint,
             note = note,
             rawText = text,
-            timestampMs = timestampMs
+            timestampMs = timestampMs,
+            refId = refId
         )
     }
 
@@ -122,46 +149,96 @@ object BankMessageParser {
         val formattedAmt = String.format(Locale.US, "%.2f", parsed.amount)
         val baseKey = "$direction|$formattedAmt"
         val burstKey = "amt|$formattedAmt"
+        val refKey = if (parsed.refId.isNotEmpty()) "ref|${parsed.refId.lowercase(Locale.US)}" else ""
 
         val prefs = context.applicationContext.getSharedPreferences(DEDUP_PREFS_NAME, Context.MODE_PRIVATE)
-        if (recentMessages.isEmpty()) {
-            val saved = prefs.getString(KEY_RECENT_ENTRIES, null)
-            if (!saved.isNullOrEmpty()) {
-                for (entry in saved.split(";")) {
-                    val parts = entry.split("=")
-                    if (parts.size == 2) {
-                        val ts = parts[1].toLongOrNull()
-                        if (ts != null && (now - ts) < DEDUP_WINDOW_MS) {
-                            recentMessages[parts[0]] = ts
+        // Always merge from SharedPreferences so SMS receiver + NotificationListener stay in sync.
+        val saved = prefs.getString(KEY_RECENT_ENTRIES, null)
+        if (!saved.isNullOrEmpty()) {
+            for (entry in saved.split(";")) {
+                val parts = entry.split("=")
+                if (parts.size == 2) {
+                    val key = parts[0]
+                    val ts = parts[1].toLongOrNull() ?: continue
+                    val maxAge = if (key.startsWith("ref|")) REF_DEDUP_WINDOW_MS else DEDUP_WINDOW_MS
+                    if ((now - ts) < maxAge) {
+                        val existing = recentMessages[key]
+                        if (existing == null || ts > existing) {
+                            recentMessages[key] = ts
                         }
                     }
                 }
             }
         }
 
-        // Prune expired entries
+        // Prune expired entries using per-key retention windows.
         val iter = recentMessages.entries.iterator()
         while (iter.hasNext()) {
-            if ((now - iter.next().value) >= DEDUP_WINDOW_MS) {
+            val e = iter.next()
+            val maxAge = if (e.key.startsWith("ref|")) REF_DEDUP_WINDOW_MS else DEDUP_WINDOW_MS
+            if ((now - e.value) >= maxAge) {
                 iter.remove()
             }
         }
 
-        val prevBurst = recentMessages[burstKey]
-        if (prevBurst != null && (now - prevBurst) < BURST_DEDUP_WINDOW_MS) {
-            return true
+        // 1. Exact UPI/UTR/RRN match within 24 hours -> definitely the same transaction.
+        if (refKey.isNotEmpty()) {
+            val prevRef = recentMessages[refKey]
+            if (prevRef != null && (now - prevRef) < REF_DEDUP_WINDOW_MS) {
+                return true
+            }
+        } else {
+            // Only apply burst/amount-window dedup when no distinct ref ID proves it's a new tx.
+            val prevBurst = recentMessages[burstKey]
+            if (prevBurst != null && (now - prevBurst) < BURST_DEDUP_WINDOW_MS) {
+                return true
+            }
+            val previous = recentMessages[baseKey]
+            if (previous != null && (now - previous) < DEDUP_WINDOW_MS) {
+                return true
+            }
         }
 
-        val previous = recentMessages[baseKey]
-        if (previous != null && (now - previous) < DEDUP_WINDOW_MS) {
-            return true
+        // Also suppress identical amount+direction if a second message WITHOUT a ref ID arrives
+        // right after one WITH a ref ID (e.g. GPay alert with no ref + bank SMS with ref).
+        val prevAmtNoRef = recentMessages[baseKey]
+        if (refKey.isNotEmpty() && prevAmtNoRef != null && (now - prevAmtNoRef) < DEDUP_WINDOW_MS) {
+            // Check if the previous alert had a different ref ID recorded for this same amount.
+            val prevRefForAmt = recentMessages.keys.any {
+                it.startsWith("amtref|$baseKey|") && it != "amtref|$baseKey|$refKey" &&
+                    (now - (recentMessages[it] ?: 0L)) < DEDUP_WINDOW_MS
+            }
+            if (!prevRefForAmt) {
+                // Record this ref ID too so future retries match by refKey immediately.
+                recentMessages[refKey] = now
+                recentMessages["amtref|$baseKey|$refKey"] = now
+                val serialized = recentMessages.entries.joinToString(";") { "${it.key}=${it.value}" }
+                prefs.edit().putString(KEY_RECENT_ENTRIES, serialized).commit()
+                return true
+            }
         }
 
         recentMessages[burstKey] = now
         recentMessages[baseKey] = now
+        if (refKey.isNotEmpty()) {
+            recentMessages[refKey] = now
+            recentMessages["amtref|$baseKey|$refKey"] = now
+        }
         val serialized = recentMessages.entries.joinToString(";") { "${it.key}=${it.value}" }
-        prefs.edit().putString(KEY_RECENT_ENTRIES, serialized).apply()
+        prefs.edit().putString(KEY_RECENT_ENTRIES, serialized).commit()
         return false
+    }
+
+    private fun extractRefId(text: String): String {
+        val matcher = refIdRegex.matcher(text)
+        if (matcher.find()) {
+            val candidate = matcher.group(1)?.trim() ?: ""
+            // Must contain at least 6 digits to avoid matching plain words like "TRANSACTION".
+            if (candidate.count { it.isDigit() } >= 6) {
+                return candidate
+            }
+        }
+        return ""
     }
 
     private fun extractAmount(text: String): Double? {

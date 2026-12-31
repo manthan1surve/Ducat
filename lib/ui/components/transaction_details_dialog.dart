@@ -110,6 +110,8 @@ class TransactionDetailsDialog extends BaseModalDialog {
                       color: Colors.white,
                       width: 20,
                       height: 20,
+                      cacheWidth: 60,
+                      cacheHeight: 60,
                     ),
                   ),
                 ),
@@ -124,6 +126,8 @@ class TransactionDetailsDialog extends BaseModalDialog {
                       color: Colors.white,
                       width: 20,
                       height: 20,
+                      cacheWidth: 60,
+                      cacheHeight: 60,
                     ),
                   ),
                 ),
@@ -135,6 +139,8 @@ class TransactionDetailsDialog extends BaseModalDialog {
     );
   }
 
+  static final DateFormat _detailDateFormat = DateFormat('MMM dd, yyyy h:mm a');
+
   @override
   Widget buildDialogContent(BuildContext context) {
     final provider = Provider.of<AppProvider>(context, listen: false);
@@ -144,13 +150,12 @@ class TransactionDetailsDialog extends BaseModalDialog {
 
     Account? toAccount;
     if (isTransfer && transaction.toAccountId.isNotEmpty) {
-      try {
-        toAccount = provider.accounts.firstWhere((a) => a.id == transaction.toAccountId);
-      } catch (_) {}
+      final idx = provider.accounts.indexWhere((a) => a.id == transaction.toAccountId);
+      if (idx != -1) toAccount = provider.accounts[idx];
     }
 
     final amountColor = isTransfer ? Colors.white : (isExpense ? const Color(0xFFFF2E43) : const Color(0xFF00FF66));
-    final dateStr = DateFormat('MMM dd, yyyy h:mm a').format(DateTime.fromMillisecondsSinceEpoch(transaction.date));
+    final dateStr = _detailDateFormat.format(DateTime.fromMillisecondsSinceEpoch(transaction.date));
 
     return Column(
       mainAxisSize: MainAxisSize.min,

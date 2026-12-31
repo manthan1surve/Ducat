@@ -14,6 +14,7 @@ import '../base/base_card.dart';
 import '../base/micro_animations.dart';
 import '../components/loading_spinner.dart';
 import '../components/charts.dart';
+import '../components/budgets/budgets_section.dart';
 import '../components/fluent_emoji.dart';
 import '../components/ask_your_money_section.dart';
 import '../../core/currency_format.dart';
@@ -46,31 +47,60 @@ class _AnalyticsScreenState extends BaseScreenState<AnalyticsScreen> {
   String _avgPeriod = 'month';
   bool _isCalculatingTrend = false;
   Timer? _computeDebounceTimer;
+  Timer? _activationLoadTimer;
   bool _justBecameActive = false;
+  bool _isLoadingScreen = true;
+  bool _finishingLoader = false;
+  bool _activationDelayDone = false;
+  bool _isComputeInFlight = false;
   int _activationCounter = 0;
 
   @override
   void initState() {
     super.initState();
+    if (widget.isActive) {
+      _startActivationLoad();
+    }
+  }
+
+  void _startActivationLoad() {
+    _activationLoadTimer?.cancel();
+    _computeDebounceTimer?.cancel();
+    _justBecameActive = true;
+    _isLoadingScreen = true;
+    _finishingLoader = false;
+    _activationDelayDone = false;
+    _activationLoadTimer = Timer(const Duration(milliseconds: 320), () {
+      if (!mounted || !widget.isActive) return;
+      _activationDelayDone = true;
+      if (!_isComputeInFlight && _isLoadingScreen && !_finishingLoader) {
+        setState(() => _finishingLoader = true);
+      }
+    });
   }
 
   @override
   void didUpdateWidget(covariant AnalyticsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!oldWidget.isActive && widget.isActive) {
-      _justBecameActive = true;
-      _computeDebounceTimer?.cancel();
       setState(() {
         _activationCounter++;
         _selectedCategoryIndex = null;
+        _startActivationLoad();
       });
     } else if (oldWidget.isActive && !widget.isActive) {
+      _activationLoadTimer?.cancel();
       _computeDebounceTimer?.cancel();
+      if (_isComputeInFlight) {
+        _isComputeInFlight = false;
+        _cachedTransactions = null;
+      }
     }
   }
 
   @override
   void dispose() {
+    _activationLoadTimer?.cancel();
     _computeDebounceTimer?.cancel();
     _activeTrendNotifier.dispose();
     super.dispose();
@@ -119,31 +149,33 @@ class _AnalyticsScreenState extends BaseScreenState<AnalyticsScreen> {
   int _computeSeq = 0;
   List<Account>? _cachedAccounts;
   int _cachedAccountsLength = -1;
-  List<DebtModel>? _cachedDebts;
-  int _cachedDebtsLength = -1;
+  List<FriendSplitSummary>? _cachedFriendSummaries;
+  int _cachedFriendSummariesLength = -1;
   double _cachedToReceive = 0.0;
   double _cachedYouOwe = 0.0;
   double _cachedNetWorth = 0.0;
 
-  double _getTotalNetWorth(List<Account> accounts, List<DebtModel> debts) {
+  double _getTotalNetWorth(
+    List<Account> accounts,
+    List<FriendSplitSummary> friendSummaries,
+  ) {
     if (!identical(_cachedAccounts, accounts) ||
         _cachedAccountsLength != accounts.length ||
-        !identical(_cachedDebts, debts) ||
-        _cachedDebtsLength != debts.length) {
+        !identical(_cachedFriendSummaries, friendSummaries) ||
+        _cachedFriendSummariesLength != friendSummaries.length) {
       _cachedAccounts = accounts;
       _cachedAccountsLength = accounts.length;
-      _cachedDebts = debts;
-      _cachedDebtsLength = debts.length;
+      _cachedFriendSummaries = friendSummaries;
+      _cachedFriendSummariesLength = friendSummaries.length;
 
       final accountSum = accounts.fold<double>(0.0, (sum, a) => sum + a.balance);
       double toReceive = 0.0;
       double youOwe = 0.0;
-      for (final d in debts) {
-        if (d.isSettled) continue;
-        if (d.type == 'lent') {
-          toReceive += d.remainingAmount;
-        } else {
-          youOwe += d.remainingAmount;
+      for (final s in friendSummaries) {
+        if (s.friendOwesMe) {
+          toReceive += s.netBalance;
+        } else if (s.iOweFriend) {
+          youOwe += s.netBalance.abs();
         }
       }
       _cachedToReceive = toReceive;
@@ -216,6 +248,7 @@ class _AnalyticsScreenState extends BaseScreenState<AnalyticsScreen> {
     _computeDebounceTimer?.cancel();
 
     void executeCompute() {
+      _isComputeInFlight = true;
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         if (!mounted || !widget.isActive || _computeSeq != seq) return;
         
@@ -226,11 +259,16 @@ class _AnalyticsScreenState extends BaseScreenState<AnalyticsScreen> {
         if (!mounted || !widget.isActive || _computeSeq != seq) return;
 
         setState(() {
+          _isComputeInFlight = false;
+          if (_activationDelayDone && _isLoadingScreen && !_finishingLoader) {
+            _finishingLoader = true;
+          }
           _monthlyTransactions = result.monthlyTransactions;
           _mExpense = result.mExpense;
           _mIncome = result.mIncome;
           _chartData = result.chartData;
-          if (_selectedCategoryIndex != null && _selectedCategoryIndex! >= _chartData.length) {
+          final selIdx = _selectedCategoryIndex;
+          if (selIdx != null && selIdx >= _chartData.length) {
             _selectedCategoryIndex = null;
           }
           _trendGraph = result.trendGraph;
@@ -249,7 +287,8 @@ class _AnalyticsScreenState extends BaseScreenState<AnalyticsScreen> {
     }
 
     if (delay) {
-      _computeDebounceTimer = Timer(const Duration(milliseconds: 150), () {
+      _isComputeInFlight = true;
+      _computeDebounceTimer = Timer(const Duration(milliseconds: 120), () {
         if (!mounted || !widget.isActive || _computeSeq != seq) return;
         executeCompute();
       });
@@ -258,9 +297,12 @@ class _AnalyticsScreenState extends BaseScreenState<AnalyticsScreen> {
     }
   }
 
+  static final DateFormat _monthYearFormat = DateFormat('MMMM yyyy');
+  static final DateFormat _dayHeaderFormat = DateFormat('MMM dd, EEEE');
+
   void _showCategoryTransactions(String categoryId, String categoryName, Color categoryColor) {
     final targetTrans = _monthlyTransactions.where((t) => t.categoryId == categoryId && t.type == _analysisType).toList();
-    final monthStr = DateFormat('MMMM yyyy').format(_cachedDate ?? DateTime.now());
+    final monthStr = _monthYearFormat.format(_cachedDate ?? DateTime.now());
     _showTransactionsListDialog(targetTrans, '$monthStr : ${targetTrans.length} records');
   }
 
@@ -274,11 +316,8 @@ class _AnalyticsScreenState extends BaseScreenState<AnalyticsScreen> {
     final Map<String, List<TransactionModel>> grouped = {};
     for (var t in targetTrans) {
       final dateObj = DateTime.fromMillisecondsSinceEpoch(t.date);
-      final dateString = DateFormat('MMM dd, EEEE').format(dateObj);
-      if (!grouped.containsKey(dateString)) {
-        grouped[dateString] = [];
-      }
-      grouped[dateString]!.add(t);
+      final dateString = _dayHeaderFormat.format(dateObj);
+      grouped.putIfAbsent(dateString, () => []).add(t);
     }
 
     showDialog(
@@ -288,12 +327,14 @@ class _AnalyticsScreenState extends BaseScreenState<AnalyticsScreen> {
         
         return StatefulBuilder(
           builder: (context, setState) {
-            for (var key in grouped.keys) {
-              grouped[key]!.sort((a, b) => isNewToOld ? b.date.compareTo(a.date) : a.date.compareTo(b.date));
+            for (final list in grouped.values) {
+              list.sort((a, b) => isNewToOld ? b.date.compareTo(a.date) : a.date.compareTo(b.date));
             }
             final sortedKeys = grouped.keys.toList()..sort((a, b) {
-              final dateA = grouped[a]!.first.date;
-              final dateB = grouped[b]!.first.date;
+              final listA = grouped[a];
+              final listB = grouped[b];
+              final dateA = (listA != null && listA.isNotEmpty) ? listA.first.date : 0;
+              final dateB = (listB != null && listB.isNotEmpty) ? listB.first.date : 0;
               return isNewToOld ? dateB.compareTo(dateA) : dateA.compareTo(dateB);
             });
 
@@ -479,7 +520,13 @@ class _AnalyticsScreenState extends BaseScreenState<AnalyticsScreen> {
     final transactions = context.select((AppProvider p) => p.transactions);
     final categories = context.select((AppProvider p) => p.categories);
     final accounts = context.select((AppProvider p) => p.accounts);
-    final debts = context.select((AppProvider p) => p.debts);
+    final splitEntries = context.select((AppProvider p) => p.splitEntries);
+    final friendSummaries =
+        context.select((AppProvider p) => p.friendSplitSummaries);
+    final budgets = context.select((AppProvider p) => p.budgets);
+    final budgetProgresses = context.select(
+      (AppProvider p) => p.getBudgetsProgressForMonth(currentDate),
+    );
 
     if (widget.isActive) {
       final shouldDelay = _justBecameActive;
@@ -488,7 +535,23 @@ class _AnalyticsScreenState extends BaseScreenState<AnalyticsScreen> {
     }
 
     final monthlyBalance = _mIncome - _mExpense;
-    final totalNetWorth = _getTotalNetWorth(accounts, debts);
+    final totalNetWorth = _getTotalNetWorth(accounts, friendSummaries);
+
+    if (_isLoadingScreen) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 56),
+        child: LoadingSpinner(
+          isFinishing: _finishingLoader,
+          onFinishComplete: () {
+            if (!mounted) return;
+            setState(() {
+              _isLoadingScreen = false;
+              _finishingLoader = false;
+            });
+          },
+        ),
+      );
+    }
 
     return CustomScrollView(
       physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
@@ -539,14 +602,27 @@ class _AnalyticsScreenState extends BaseScreenState<AnalyticsScreen> {
               const SizedBox(height: 12),
 
               AskYourMoneySection(
+                key: const ValueKey('ask_your_money_section'),
                 transactions: transactions,
                 categories: categories,
                 accounts: accounts,
-                debts: debts,
+                splitEntries: splitEntries,
+                budgets: budgets,
                 currency: currency,
               ),
 
+              BudgetsSection(
+                key: const ValueKey('budgets_section'),
+                budgets: budgets,
+                transactions: transactions,
+                categories: categories,
+                currentMonth: currentDate,
+                currency: currency,
+                precomputedProgresses: budgetProgresses,
+              ),
+
               Row(
+                key: const ValueKey('summary_cards_row'),
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
@@ -846,11 +922,14 @@ class _AnalyticsScreenState extends BaseScreenState<AnalyticsScreen> {
                               const SizedBox(height: 24),
                               ...List.generate(_chartData.length, (index) {
                                 final item = _chartData[index];
-                                final percentage = item['percentage'] as double;
-                                final amount = item['amount'] as double;
-                                final color = item['color'] as Color;
-                                final name = item['name'] as String;
-                                final icon = item['icon'] as String;
+                                final percentage = (item['percentage'] as num?)?.toDouble() ?? 0.0;
+                                final amount = (item['amount'] as num?)?.toDouble() ?? 0.0;
+                                final color = item['color'] is Color
+                                    ? item['color'] as Color
+                                    : Colors.white70;
+                                final name = (item['name'] ?? 'Unknown').toString();
+                                final icon = (item['icon'] ?? '📦').toString();
+                                final categoryId = (item['id'] ?? '').toString();
                                 
                                 final sign = _analysisType == 'expense' ? '-' : '+';
                                 final amountText = "$sign${currency.symbol}${amount.formatIndianCurrency()}";
@@ -861,7 +940,7 @@ class _AnalyticsScreenState extends BaseScreenState<AnalyticsScreen> {
                                     setState(() {
                                       _selectedCategoryIndex = (_selectedCategoryIndex == index) ? null : index;
                                     });
-                                    _showCategoryTransactions(item['id'] as String, name, color);
+                                    _showCategoryTransactions(categoryId, name, color);
                                   },
                                   behavior: HitTestBehavior.opaque,
                                   child: AnimatedContainer(
@@ -1027,7 +1106,7 @@ class _AnalyticsScreenState extends BaseScreenState<AnalyticsScreen> {
                               builder: (context) {
                                 final periodTotal = _trendGraph.fold<double>(
                                   0.0,
-                                  (sum, item) => sum + (item['total'] as double),
+                                  (sum, item) => sum + ((item['total'] as num?)?.toDouble() ?? 0.0),
                                 );
                                 final periodLabel = _trendPeriod == '1w'
                                     ? 'This Week'
@@ -1452,14 +1531,16 @@ _AnalyticsComputeResult _computeAnalyticsIsolate(_AnalyticsComputeInput input) {
     categoryTotals[catId] = (categoryTotals[catId] ?? 0) + t.amount;
   }
 
-  final chartData = categoryTotals.keys.map((catId) {
+  final chartData = categoryTotals.entries.map((entry) {
+    final catId = entry.key;
+    final amount = entry.value;
     final cat = categories.firstWhere((c) => c.id == catId, orElse: () => CategoryModel(id: '', name: 'Uncategorized', icon: '❓', type: ''));
     return {
       'id': catId,
       'name': cat.name,
       'icon': cat.icon,
-      'amount': categoryTotals[catId]!,
-      'percentage': total > 0 ? (categoryTotals[catId]! / total) * 100 : 0.0,
+      'amount': amount,
+      'percentage': total > 0 ? (amount / total) * 100 : 0.0,
     };
   }).toList();
   

@@ -283,8 +283,8 @@ class _DashboardScreenState extends BaseScreenState<DashboardScreen> with Single
                       return Opacity(
                         opacity: (1.0 - _searchAnim.value).clamp(0.0, 1.0),
                         child: Text(
-                          user?.name != null ? "Welcome, ${user!.name}" : "Ducat",
-                          style: user?.name != null
+                          "Ducat",
+                          style: width < 380
                               ? AppTypography.screenTitle.copyWith(fontSize: 24)
                               : AppTypography.screenTitle,
                         ),
@@ -389,29 +389,36 @@ class _DashboardScreenState extends BaseScreenState<DashboardScreen> with Single
                                 ],
                               ),
                               child: ClipOval(
-                                child: user?.photoPath != null
-                                    ? Image.file(
-                                        File(user!.photoPath!),
-                                        width: 24,
-                                        height: 24,
-                                        fit: BoxFit.cover,
-                                        errorBuilder: (context, error, stackTrace) => Image.asset(
-                                          'assets/avatar.png',
-                                          width: 24,
-                                          height: 24,
-                                          fit: BoxFit.cover,
-                                          color: Colors.white,
-                                          colorBlendMode: BlendMode.srcIn,
-                                        ),
-                                      )
-                                    : Image.asset(
+                                child: switch (user?.photoPath) {
+                                  final String photoPath => Image.file(
+                                      File(photoPath),
+                                      width: 24,
+                                      height: 24,
+                                      cacheWidth: 72,
+                                      cacheHeight: 72,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (context, error, stackTrace) => Image.asset(
                                         'assets/avatar.png',
                                         width: 24,
                                         height: 24,
+                                        cacheWidth: 72,
+                                        cacheHeight: 72,
                                         fit: BoxFit.cover,
                                         color: Colors.white,
                                         colorBlendMode: BlendMode.srcIn,
                                       ),
+                                    ),
+                                  null => Image.asset(
+                                      'assets/avatar.png',
+                                      width: 24,
+                                      height: 24,
+                                      cacheWidth: 72,
+                                      cacheHeight: 72,
+                                      fit: BoxFit.cover,
+                                      color: Colors.white,
+                                      colorBlendMode: BlendMode.srcIn,
+                                    ),
+                                },
                               ),
                             ),
                           ),

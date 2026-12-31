@@ -4,5 +4,25 @@ service cloud.firestore {
     match /users/{userId}/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == userId;
     }
+
+    // Minimal public directory for finding & following Ducat users (no financial data or raw email).
+    match /public_profiles/{userId} {
+      allow read: if request.auth != null;
+      allow create, update: if request.auth != null
+        && request.auth.uid == userId
+        && !('email' in request.resource.data)
+        && !('emailLower' in request.resource.data)
+        && request.resource.data.uid == userId;
+      allow delete: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // Unique, immutable (set-once) username registry.
+    match /usernames/{uname} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.uid == request.auth.uid
+        && !exists(/databases/$(database)/documents/usernames/$(uname));
+      allow update, delete: if false;
+    }
   }
 }

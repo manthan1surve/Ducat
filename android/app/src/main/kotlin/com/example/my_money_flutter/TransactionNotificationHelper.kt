@@ -77,7 +77,17 @@ object TransactionNotificationHelper {
         if (!hasNotificationPermission(context)) return
         ensureChannel(context)
 
-        val notifId = notificationIdGenerator.incrementAndGet()
+        // Deterministic ID per refId (or direction + amount + 10-min bucket) so even if a second
+        // bank alert slips past a race condition, Android replaces the existing notification
+        // instead of stacking a duplicate.
+        val bucketKey = if (parsed.refId.isNotEmpty()) {
+            "ref:${parsed.refId.lowercase(Locale.US)}"
+        } else {
+            val dir = if (parsed.kind == "received") "in" else "out"
+            val bucket = parsed.timestampMs / 600_000L
+            "$dir:${String.format(Locale.US, "%.2f", parsed.amount)}:$bucket"
+        }
+        val notifId = 2000 + (bucketKey.hashCode() and 0x0FFFFFFF)
         val formattedAmount = formatInr(parsed.amount)
 
         val title = when (parsed.kind) {

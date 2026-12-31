@@ -39,7 +39,8 @@ class TactileScale extends StatefulWidget {
 
 class _TactileScaleState extends State<TactileScale> with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
-  late final Animation<double> _scaleAnim;
+  late final CurvedAnimation _curved;
+  late Animation<double> _scaleAnim;
   Timer? _graceTimer;
   bool _isPressed = false;
 
@@ -51,33 +52,27 @@ class _TactileScaleState extends State<TactileScale> with SingleTickerProviderSt
       duration: widget.duration,
       reverseDuration: widget.reverseDuration,
     );
-
-    _scaleAnim = Tween<double>(begin: 1.0, end: widget.pressedScale).animate(
-      CurvedAnimation(
-        parent: _controller,
-        curve: widget.curve,
-        reverseCurve: widget.reverseCurve,
-      ),
+    _curved = CurvedAnimation(
+      parent: _controller,
+      curve: widget.curve,
+      reverseCurve: widget.reverseCurve,
     );
+
+    _scaleAnim = Tween<double>(begin: 1.0, end: widget.pressedScale).animate(_curved);
   }
 
   @override
   void didUpdateWidget(covariant TactileScale oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.pressedScale != widget.pressedScale) {
-      _scaleAnim = Tween<double>(begin: 1.0, end: widget.pressedScale).animate(
-        CurvedAnimation(
-          parent: _controller,
-          curve: widget.curve,
-          reverseCurve: widget.reverseCurve,
-        ),
-      );
+      _scaleAnim = Tween<double>(begin: 1.0, end: widget.pressedScale).animate(_curved);
     }
   }
 
   @override
   void dispose() {
     _graceTimer?.cancel();
+    _curved.dispose();
     _controller.dispose();
     super.dispose();
   }

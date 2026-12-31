@@ -24,40 +24,47 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('1 / 6'), findsOneWidget);
+    expect(find.text('1 / 7'), findsOneWidget);
     expect(find.text('Quick Add & Timeline'), findsOneWidget);
     expect(tabChanges, [0]);
 
-    // Step 2 (Dashboard)
+    // Step 2 (Dashboard — Long-Press for Details -> tab 0)
     await tester.tap(find.text('Next'));
     await tester.pumpAndSettle();
-    expect(find.text('2 / 6'), findsOneWidget);
+    expect(find.text('2 / 7'), findsOneWidget);
     expect(find.text('Long-Press for Details'), findsOneWidget);
-
-    // Step 3 (Accounts & IOU -> tab 1)
-    await tester.tap(find.text('Next'));
-    await tester.pumpAndSettle();
-    expect(find.text('3 / 6'), findsOneWidget);
-    expect(find.text('Accounts & Lent / Owed'), findsOneWidget);
-    expect(find.text('Tap Edit on Bank or Cash to set your current balance'), findsOneWidget);
-    expect(tabChanges.last, 1);
-
-    // Back returns to Step 2
-    await tester.tap(find.text('Back'));
-    await tester.pumpAndSettle();
-    expect(find.text('2 / 6'), findsOneWidget);
     expect(tabChanges.last, 0);
 
-    // Advance to final step (6 / 6)
+    // Step 3 (Accounts -> tab 1)
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+    expect(find.text('3 / 7'), findsOneWidget);
+    expect(find.text('Bank & Cash Balances'), findsOneWidget);
+    expect(tabChanges.last, 1);
+
+    // Step 4 (Splits -> tab 2)
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+    expect(find.text('4 / 7'), findsOneWidget);
+    expect(find.text('1-on-1 Splits & Settle Up'), findsOneWidget);
+    expect(tabChanges.last, 2);
+
+    // Back returns to Step 3 (Accounts -> tab 1)
+    await tester.tap(find.text('Back'));
+    await tester.pumpAndSettle();
+    expect(find.text('3 / 7'), findsOneWidget);
+    expect(tabChanges.last, 1);
+
+    // Advance to final step (7 / 7 -> Categories tab 4)
     for (var i = 0; i < 4; i++) {
       await tester.tap(find.text('Next'));
       await tester.pumpAndSettle();
     }
-    expect(find.text('6 / 6'), findsOneWidget);
+    expect(find.text('7 / 7'), findsOneWidget);
     expect(find.text('CATEGORIES & SYNC'), findsOneWidget);
     expect(find.text('Categories, Alerts & Sync'), findsOneWidget);
     expect(find.text('Pre-loaded Income & Expense categories ready to edit or expand'), findsOneWidget);
-    expect(tabChanges.last, 3);
+    expect(tabChanges.last, 4);
     expect(find.text('Get Started'), findsOneWidget);
 
     await tester.tap(find.text('Get Started'));

@@ -9,6 +9,7 @@ import 'login_screen.dart';
 import 'dashboard_screen.dart';
 import 'analytics_screen.dart';
 import 'accounts_screen.dart';
+import 'splits_screen.dart';
 import 'categories_screen.dart';
 import '../components/custom_tab_bar.dart';
 import '../components/dropdown_selector.dart';
@@ -149,6 +150,9 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final showCurrencyPrompt = context.select((AppProvider p) => p.shouldSelectCurrency);
     final showFeatureTour = context.select((AppProvider p) => p.shouldShowFeatureTour);
+    final unsettledSplitsCount = context.select(
+      (AppProvider p) => p.unsettledSplitsCount,
+    );
     if (showCurrencyPrompt && !_currencyPromptOpen) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowCurrencyPrompt());
     }
@@ -189,30 +193,21 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                   }
                   return false; // let the notification bubble up further
                 },
-                child: IndexedStack(
+                child: _SmoothTabStack(
                   index: _currentIndex,
                   children: [
-                    TickerMode(
-                      enabled: _currentIndex == 0,
-                      child: const DashboardScreen(),
-                    ),
+                    const DashboardScreen(),
                     _visitedTabs.contains(1)
-                        ? TickerMode(
-                            enabled: _currentIndex == 1,
-                            child: const AccountsScreen(),
-                          )
+                        ? const AccountsScreen()
                         : const SizedBox.shrink(),
                     _visitedTabs.contains(2)
-                        ? TickerMode(
-                            enabled: _currentIndex == 2,
-                            child: AnalyticsScreen(isActive: _currentIndex == 2),
-                          )
+                        ? const SplitsScreen()
                         : const SizedBox.shrink(),
                     _visitedTabs.contains(3)
-                        ? TickerMode(
-                            enabled: _currentIndex == 3,
-                            child: const CategoriesScreen(),
-                          )
+                        ? AnalyticsScreen(isActive: _currentIndex == 3)
+                        : const SizedBox.shrink(),
+                    _visitedTabs.contains(4)
+                        ? const CategoriesScreen()
                         : const SizedBox.shrink(),
                   ],
                 ),
@@ -221,6 +216,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
             // Layer 2: Frosted Tab Bar
             CustomTabBar(
               currentIndex: _currentIndex,
+              unsettledSplitsCount: unsettledSplitsCount,
               onTap: (index) {
                 setState(() {
                   _currentIndex = index;
@@ -253,4 +249,122 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     ),
   );
 }
+}
+
+/// Keeps all visited tabs alive like [IndexedStack] while smoothly sliding
+/// between the outgoing and incoming screens using pure GPU transforms
+/// (zero [Opacity] / `saveLayer` overhead) and preserving tab state.
+class _SmoothTabStack extends StatefulWidget {
+  final int index;
+  final List<Widget> children;
+
+  const _SmoothTabStack({
+    required this.index,
+    required this.children,
+  });
+
+  @override
+  State<_SmoothTabStack> createState() => _SmoothTabStackState();
+}
+
+class _SmoothTabStackState extends State<_SmoothTabStack>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _curved;
+  int? _previousIndex;
+  double _direction = 1.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 300),
+    );
+    _curved = CurvedAnimation(
+      parent: _controller,
+      curve: Curves.easeOutCubic,
+    );
+    _controller.addStatusListener((status) {
+      if (status == AnimationStatus.completed && mounted) {
+        setState(() => _previousIndex = null);
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _SmoothTabStack oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.index != widget.index) {
+      _previousIndex = oldWidget.index;
+      _direction = widget.index > oldWidget.index ? 1.0 : -1.0;
+      _controller.value = 0.0;
+      // Start sliding on the next frame so a newly-built tab doesn't eat
+      // the animation duration on its first build.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _previousIndex != null) {
+          _controller.forward(from: 0.0);
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isAnimating = _previousIndex != null;
+
+    return ClipRect(
+      child: AnimatedBuilder(
+        animation: _curved,
+        builder: (context, _) {
+          final t = _curved.value;
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              for (int i = 0; i < widget.children.length; i++)
+                _buildChild(i, isAnimating, t),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildChild(int i, bool isAnimating, double t) {
+    final isActive = i == widget.index;
+    final isOutgoing = isAnimating && i == _previousIndex;
+    final isVisible = isActive || isOutgoing;
+
+    final Offset translation;
+    if (isAnimating && isActive) {
+      translation = Offset((1.0 - t) * _direction, 0);
+    } else if (isOutgoing) {
+      translation = Offset(-t * _direction, 0);
+    } else {
+      translation = Offset.zero;
+    }
+
+    return Offstage(
+      key: ValueKey<int>(i),
+      offstage: !isVisible,
+      child: IgnorePointer(
+        ignoring: !isActive,
+        child: FractionalTranslation(
+          translation: translation,
+          child: TickerMode(
+            enabled: isActive,
+            child: RepaintBoundary(
+              child: widget.children[i],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

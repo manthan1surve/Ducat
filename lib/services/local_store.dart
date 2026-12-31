@@ -5,14 +5,52 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
+import '../core/app_logger.dart';
 import '../models/models.dart';
+
+String? _readRowId(Map<String, dynamic> row) {
+  final raw = row['id'];
+  if (raw == null) return null;
+  final id = raw.toString().trim();
+  return id.isEmpty ? null : id;
+}
 
 /// Persists app data locally in SQLite (`ducat.db`) for O(1) mutations and
 /// indexed queries, with atomic one-time migration from legacy JSON /
 /// SharedPreferences stores.
 class LocalStore {
+  static List<T> _decodeRows<T>(
+    List<Map<String, dynamic>> rows,
+    T Function(String id, Map<String, dynamic> map) fromMap,
+  ) {
+    final result = <T>[];
+    for (final row in rows) {
+      final id = _readRowId(row);
+      if (id == null) continue;
+      result.add(fromMap(id, row));
+    }
+    return result;
+  }
+
+  static List<T> _decodeJsonList<T>(
+    String? rawJson,
+    T Function(String id, Map<String, dynamic> map) fromMap,
+  ) {
+    if (rawJson == null || rawJson.isEmpty) return [];
+    final decoded = json.decode(rawJson);
+    if (decoded is! List) return [];
+    final result = <T>[];
+    for (final m in decoded) {
+      if (m is! Map) continue;
+      final map = Map<String, dynamic>.from(m);
+      final id = _readRowId(map);
+      if (id == null) continue;
+      result.add(fromMap(id, map));
+    }
+    return result;
+  }
   static const _dbName = 'ducat.db';
-  static const _dbVersion = 1;
+  static const _dbVersion = 5;
 
   static const _keyAccounts = 'ls_accounts';
   static const _keyTransactions = 'ls_transactions';
@@ -22,6 +60,7 @@ class LocalStore {
   static const _keyPendingSync = 'ls_pending_sync';
   static const _keyPendingDeltas = 'ls_pending_deltas';
   static const _keySqliteMigrated = 'ls_sqlite_migrated';
+  static const _keyMigratedDebtsToSplits = 'ls_migrated_debts_to_splits_v1';
   static const _transactionsFileName = 'transactions_store.json';
 
   static SharedPreferences? _prefs;
@@ -66,6 +105,18 @@ class LocalStore {
         dbPath,
         version: _dbVersion,
         onCreate: (db, version) async => _createSchema(db),
+        onUpgrade: (db, oldVersion, newVersion) async {
+          await _createSchema(db);
+          if (oldVersion < 5) {
+            try {
+              await db.execute(
+                "ALTER TABLE friends ADD COLUMN username TEXT NOT NULL DEFAULT ''",
+              );
+            } catch (_) {
+              // Column may already exist if created fresh at v5.
+            }
+          }
+        },
       );
       await _migrateLegacyDataIfNeeded(db);
       _db = db;
@@ -119,6 +170,43 @@ class LocalStore {
         dueDate INTEGER
       )
     ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS split_entries (
+        id TEXT PRIMARY KEY,
+        friendName TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        paidBy TEXT NOT NULL,
+        totalAmount REAL NOT NULL,
+        myShare REAL NOT NULL,
+        friendShare REAL NOT NULL,
+        splitMethod TEXT NOT NULL,
+        categoryId TEXT NOT NULL,
+        accountId TEXT NOT NULL,
+        note TEXT NOT NULL,
+        date INTEGER NOT NULL,
+        dueDate INTEGER,
+        linkedTxId TEXT
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS budgets (
+        id TEXT PRIMARY KEY,
+        categoryId TEXT NOT NULL,
+        monthlyLimit REAL NOT NULL,
+        excludeBadDebt INTEGER NOT NULL DEFAULT 1,
+        updatedAt INTEGER NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS friends (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        username TEXT NOT NULL DEFAULT '',
+        email TEXT NOT NULL,
+        linkedUid TEXT,
+        createdAt INTEGER NOT NULL
+      )
+    ''');
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(date DESC)',
     );
@@ -127,6 +215,12 @@ class LocalStore {
     );
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_debts_date ON debts(date DESC)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_split_date ON split_entries(date DESC)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_split_friend ON split_entries(friendName)',
     );
   }
 
@@ -165,7 +259,7 @@ class LocalStore {
           await tempFile.rename(txFile.path);
         }
       } catch (e) {
-        debugPrint('[LocalStore] Temp recovery during migration skipped: $e');
+        AppLogger.log('LocalStore', 'Temp recovery during migration skipped', error: e);
       }
     }
 
@@ -177,32 +271,9 @@ class LocalStore {
       rawTransactions = legacyRawTxPrefs;
     }
 
-    final accounts = <Account>[];
-    if (rawAccounts != null && rawAccounts.isNotEmpty) {
-      final List<dynamic> list = json.decode(rawAccounts);
-      for (final m in list) {
-        final map = Map<String, dynamic>.from(m);
-        accounts.add(Account.fromMap(map['id'] as String, map));
-      }
-    }
-
-    final categories = <CategoryModel>[];
-    if (rawCategories != null && rawCategories.isNotEmpty) {
-      final List<dynamic> list = json.decode(rawCategories);
-      for (final m in list) {
-        final map = Map<String, dynamic>.from(m);
-        categories.add(CategoryModel.fromMap(map['id'] as String, map));
-      }
-    }
-
-    final debts = <DebtModel>[];
-    if (rawDebts != null && rawDebts.isNotEmpty) {
-      final List<dynamic> list = json.decode(rawDebts);
-      for (final m in list) {
-        final map = Map<String, dynamic>.from(m);
-        debts.add(DebtModel.fromMap(map['id'] as String, map));
-      }
-    }
+    final accounts = _decodeJsonList(rawAccounts, Account.fromMap);
+    final categories = _decodeJsonList(rawCategories, CategoryModel.fromMap);
+    final debts = _decodeJsonList(rawDebts, DebtModel.fromMap);
 
     final transactions = <TransactionModel>[];
     if (rawTransactions != null && rawTransactions.isNotEmpty) {
@@ -309,7 +380,7 @@ class LocalStore {
         await batch.commit(noResult: true);
       });
     } catch (e) {
-      debugPrint('[LocalStore] saveAccounts error: $e');
+      AppLogger.log('LocalStore', 'saveAccounts error', error: e);
     }
   }
 
@@ -322,7 +393,7 @@ class LocalStore {
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
     } catch (e) {
-      debugPrint('[LocalStore] upsertAccount error: $e');
+      AppLogger.log('LocalStore', 'upsertAccount error', error: e);
     }
   }
 
@@ -342,7 +413,7 @@ class LocalStore {
         await batch.commit(noResult: true);
       });
     } catch (e) {
-      debugPrint('[LocalStore] upsertAccounts error: $e');
+      AppLogger.log('LocalStore', 'upsertAccounts error', error: e);
     }
   }
 
@@ -351,7 +422,7 @@ class LocalStore {
       final db = await _getDb();
       await db.delete('accounts', where: 'id = ?', whereArgs: [id]);
     } catch (e) {
-      debugPrint('[LocalStore] deleteAccount error: $e');
+      AppLogger.log('LocalStore', 'deleteAccount error', error: e);
     }
   }
 
@@ -359,11 +430,9 @@ class LocalStore {
     try {
       final db = await _getDb();
       final rows = await db.query('accounts', orderBy: 'position ASC, createdAt ASC');
-      return rows
-          .map((m) => Account.fromMap(m['id'] as String, m))
-          .toList();
+      return _decodeRows(rows, Account.fromMap);
     } catch (e) {
-      debugPrint('[LocalStore] loadAccounts error: $e');
+      AppLogger.log('LocalStore', 'loadAccounts error', error: e);
       return [];
     }
   }
@@ -386,7 +455,7 @@ class LocalStore {
         await batch.commit(noResult: true);
       });
     } catch (e) {
-      debugPrint('[LocalStore] saveTransactions error: $e');
+      AppLogger.log('LocalStore', 'saveTransactions error', error: e);
     }
   }
 
@@ -399,7 +468,7 @@ class LocalStore {
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
     } catch (e) {
-      debugPrint('[LocalStore] upsertTransaction error: $e');
+      AppLogger.log('LocalStore', 'upsertTransaction error', error: e);
     }
   }
 
@@ -408,7 +477,7 @@ class LocalStore {
       final db = await _getDb();
       await db.delete('transactions', where: 'id = ?', whereArgs: [id]);
     } catch (e) {
-      debugPrint('[LocalStore] deleteTransaction error: $e');
+      AppLogger.log('LocalStore', 'deleteTransaction error', error: e);
     }
   }
 
@@ -416,11 +485,9 @@ class LocalStore {
     try {
       final db = await _getDb();
       final rows = await db.query('transactions', orderBy: 'date DESC');
-      return rows
-          .map((m) => TransactionModel.fromMap(m['id'] as String, m))
-          .toList();
+      return _decodeRows(rows, TransactionModel.fromMap);
     } catch (e) {
-      debugPrint('[LocalStore] loadTransactions error: $e');
+      AppLogger.log('LocalStore', 'loadTransactions error', error: e);
       return [];
     }
   }
@@ -443,7 +510,7 @@ class LocalStore {
         await batch.commit(noResult: true);
       });
     } catch (e) {
-      debugPrint('[LocalStore] saveCategories error: $e');
+      AppLogger.log('LocalStore', 'saveCategories error', error: e);
     }
   }
 
@@ -456,7 +523,7 @@ class LocalStore {
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
     } catch (e) {
-      debugPrint('[LocalStore] upsertCategory error: $e');
+      AppLogger.log('LocalStore', 'upsertCategory error', error: e);
     }
   }
 
@@ -465,7 +532,7 @@ class LocalStore {
       final db = await _getDb();
       await db.delete('categories', where: 'id = ?', whereArgs: [id]);
     } catch (e) {
-      debugPrint('[LocalStore] deleteCategory error: $e');
+      AppLogger.log('LocalStore', 'deleteCategory error', error: e);
     }
   }
 
@@ -473,11 +540,9 @@ class LocalStore {
     try {
       final db = await _getDb();
       final rows = await db.query('categories');
-      return rows
-          .map((m) => CategoryModel.fromMap(m['id'] as String, m))
-          .toList();
+      return _decodeRows(rows, CategoryModel.fromMap);
     } catch (e) {
-      debugPrint('[LocalStore] loadCategories error: $e');
+      AppLogger.log('LocalStore', 'loadCategories error', error: e);
       return [];
     }
   }
@@ -500,7 +565,7 @@ class LocalStore {
         await batch.commit(noResult: true);
       });
     } catch (e) {
-      debugPrint('[LocalStore] saveDebts error: $e');
+      AppLogger.log('LocalStore', 'saveDebts error', error: e);
     }
   }
 
@@ -513,7 +578,7 @@ class LocalStore {
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
     } catch (e) {
-      debugPrint('[LocalStore] upsertDebt error: $e');
+      AppLogger.log('LocalStore', 'upsertDebt error', error: e);
     }
   }
 
@@ -522,7 +587,7 @@ class LocalStore {
       final db = await _getDb();
       await db.delete('debts', where: 'id = ?', whereArgs: [id]);
     } catch (e) {
-      debugPrint('[LocalStore] deleteDebt error: $e');
+      AppLogger.log('LocalStore', 'deleteDebt error', error: e);
     }
   }
 
@@ -530,11 +595,227 @@ class LocalStore {
     try {
       final db = await _getDb();
       final rows = await db.query('debts', orderBy: 'date DESC');
-      return rows
-          .map((m) => DebtModel.fromMap(m['id'] as String, m))
-          .toList();
+      return _decodeRows(rows, DebtModel.fromMap);
     } catch (e) {
-      debugPrint('[LocalStore] loadDebts error: $e');
+      AppLogger.log('LocalStore', 'loadDebts error', error: e);
+      return [];
+    }
+  }
+
+  // ── 1-on-1 Split Entries ─────────────────────────────────────────────────
+
+  static Future<void> saveSplitEntries(List<SplitEntryModel> entries) async {
+    try {
+      final db = await _getDb();
+      await db.transaction((txn) async {
+        await txn.delete('split_entries');
+        final batch = txn.batch();
+        for (final e in entries) {
+          batch.insert(
+            'split_entries',
+            {'id': e.id, ...e.toMap()},
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+        await batch.commit(noResult: true);
+      });
+    } catch (e) {
+      AppLogger.log('LocalStore', 'saveSplitEntries error', error: e);
+    }
+  }
+
+  static Future<void> upsertSplitEntry(SplitEntryModel entry) async {
+    try {
+      final db = await _getDb();
+      await db.insert(
+        'split_entries',
+        {'id': entry.id, ...entry.toMap()},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } catch (e) {
+      AppLogger.log('LocalStore', 'upsertSplitEntry error', error: e);
+    }
+  }
+
+  static Future<void> deleteSplitEntry(String id) async {
+    try {
+      final db = await _getDb();
+      await db.delete('split_entries', where: 'id = ?', whereArgs: [id]);
+    } catch (e) {
+      AppLogger.log('LocalStore', 'deleteSplitEntry error', error: e);
+    }
+  }
+
+  static Future<List<SplitEntryModel>> loadSplitEntries() async {
+    try {
+      final db = await _getDb();
+      final rows = await db.query('split_entries', orderBy: 'date DESC');
+      return _decodeRows(rows, SplitEntryModel.fromMap);
+    } catch (e) {
+      AppLogger.log('LocalStore', 'loadSplitEntries error', error: e);
+      return [];
+    }
+  }
+
+  static Future<bool> getDebtsToSplitsMigrated() async {
+    try {
+      final prefs = await _getPrefs();
+      return prefs.getBool(_keyMigratedDebtsToSplits) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> setDebtsToSplitsMigrated(bool value) async {
+    try {
+      final prefs = await _getPrefs();
+      await prefs.setBool(_keyMigratedDebtsToSplits, value);
+    } catch (_) {}
+  }
+
+  // ── Monthly Budgets ───────────────────────────────────────────────────────
+
+  static Map<String, dynamic> _budgetToSqliteRow(BudgetModel b) {
+    return {
+      'id': b.id,
+      'categoryId': b.categoryId,
+      'monthlyLimit': b.monthlyLimit,
+      'excludeBadDebt': b.excludeBadDebt ? 1 : 0,
+      'updatedAt': b.updatedAt,
+    };
+  }
+
+  static Future<void> saveBudgets(List<BudgetModel> budgets) async {
+    try {
+      final db = await _getDb();
+      await db.transaction((txn) async {
+        await txn.delete('budgets');
+        final batch = txn.batch();
+        for (final b in budgets) {
+          batch.insert(
+            'budgets',
+            _budgetToSqliteRow(b),
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+        await batch.commit(noResult: true);
+      });
+    } catch (e) {
+      AppLogger.log('LocalStore', 'saveBudgets error', error: e);
+    }
+  }
+
+  static Future<void> upsertBudget(BudgetModel budget) async {
+    try {
+      final db = await _getDb();
+      await db.insert(
+        'budgets',
+        _budgetToSqliteRow(budget),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } catch (e) {
+      AppLogger.log('LocalStore', 'upsertBudget error', error: e);
+    }
+  }
+
+  static Future<void> deleteBudget(String id) async {
+    try {
+      final db = await _getDb();
+      await db.delete('budgets', where: 'id = ?', whereArgs: [id]);
+    } catch (e) {
+      AppLogger.log('LocalStore', 'deleteBudget error', error: e);
+    }
+  }
+
+  static Future<List<BudgetModel>> loadBudgets() async {
+    try {
+      final db = await _getDb();
+      final rows = await db.query('budgets', orderBy: 'updatedAt DESC');
+      final results = <BudgetModel>[];
+      var foundLegacyOverall = false;
+      for (final m in rows) {
+        final rawId = _readRowId(m);
+        if (rawId == null) continue;
+        final model = BudgetModel.fromMap(rawId, m);
+        if (rawId == '__overall__' || model.categoryId == '__overall__') {
+          foundLegacyOverall = true;
+          final migrated = model.copyWith(
+            id: kOverallBudgetCategoryId,
+            categoryId: kOverallBudgetCategoryId,
+          );
+          if (!results.any((b) => b.id == kOverallBudgetCategoryId)) {
+            results.add(migrated);
+          }
+          await db.insert(
+            'budgets',
+            _budgetToSqliteRow(migrated),
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        } else if (!results.any((b) => b.id == model.id)) {
+          results.add(model);
+        }
+      }
+      if (foundLegacyOverall) {
+        await db.delete('budgets', where: 'id = ?', whereArgs: ['__overall__']);
+      }
+      return results;
+    } catch (e) {
+      AppLogger.log('LocalStore', 'loadBudgets error', error: e);
+      return [];
+    }
+  }
+
+  // ── Followed & Manual Friends ─────────────────────────────────────────────
+
+  static Future<void> saveFriends(List<FriendModel> friends) async {
+    try {
+      final db = await _getDb();
+      await db.transaction((txn) async {
+        await txn.delete('friends');
+        final batch = txn.batch();
+        for (final f in friends) {
+          batch.insert(
+            'friends',
+            {'id': f.id, ...f.toMap()},
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+        await batch.commit(noResult: true);
+      });
+    } catch (e) {
+      AppLogger.log('LocalStore', 'saveFriends error', error: e);
+    }
+  }
+
+  static Future<void> upsertFriend(FriendModel friend) async {
+    try {
+      final db = await _getDb();
+      await db.insert(
+        'friends',
+        {'id': friend.id, ...friend.toMap()},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } catch (e) {
+      AppLogger.log('LocalStore', 'upsertFriend error', error: e);
+    }
+  }
+
+  static Future<void> deleteFriend(String id) async {
+    try {
+      final db = await _getDb();
+      await db.delete('friends', where: 'id = ?', whereArgs: [id]);
+    } catch (e) {
+      AppLogger.log('LocalStore', 'deleteFriend error', error: e);
+    }
+  }
+
+  static Future<List<FriendModel>> loadFriends() async {
+    try {
+      final db = await _getDb();
+      final rows = await db.query('friends', orderBy: 'name ASC');
+      return _decodeRows(rows, FriendModel.fromMap);
+    } catch (e) {
+      AppLogger.log('LocalStore', 'loadFriends error', error: e);
       return [];
     }
   }
@@ -579,10 +860,14 @@ class LocalStore {
       final prefs = await _getPrefs();
       final raw = prefs.getString(_keyPendingDeltas);
       if (raw == null || raw.isEmpty) return [];
-      final List<dynamic> decoded = json.decode(raw);
-      return decoded.map((e) => Map<String, dynamic>.from(e)).toList();
+      final decoded = json.decode(raw);
+      if (decoded is! List) return [];
+      return decoded
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
     } catch (e) {
-      debugPrint('[LocalStore] loadPendingDeltas error: $e');
+      AppLogger.log('LocalStore', 'loadPendingDeltas error', error: e);
       return [];
     }
   }
@@ -596,7 +881,7 @@ class LocalStore {
         await prefs.setString(_keyPendingDeltas, json.encode(deltas));
       }
     } catch (e) {
-      debugPrint('[LocalStore] savePendingDeltas error: $e');
+      AppLogger.log('LocalStore', 'savePendingDeltas error', error: e);
     }
   }
 
@@ -610,6 +895,9 @@ class LocalStore {
         await txn.delete('transactions');
         await txn.delete('categories');
         await txn.delete('debts');
+        await txn.delete('split_entries');
+        await txn.delete('budgets');
+        await txn.delete('friends');
       });
 
       final prefs = await _getPrefs();
@@ -617,6 +905,7 @@ class LocalStore {
       await prefs.remove(_keyTransactions);
       await prefs.remove(_keyCategories);
       await prefs.remove(_keyDebts);
+      await prefs.remove(_keyMigratedDebtsToSplits);
       await prefs.remove(_keyLastSynced);
       await prefs.remove(_keyPendingSync);
       await prefs.remove(_keyPendingDeltas);
@@ -631,14 +920,21 @@ class LocalStore {
         } catch (_) {}
       }
     } catch (e) {
-      debugPrint('[LocalStore] clearAll error: $e');
+      AppLogger.log('LocalStore', 'clearAll error', error: e);
     }
   }
 }
 
 List<TransactionModel> _parseTransactionsInBackground(String raw) {
-  final List<dynamic> list = json.decode(raw);
-  return list
-      .map((m) => TransactionModel.fromMap(m['id'] as String, Map<String, dynamic>.from(m)))
-      .toList();
+  final decoded = json.decode(raw);
+  if (decoded is! List) return [];
+  final result = <TransactionModel>[];
+  for (final m in decoded) {
+    if (m is! Map) continue;
+    final map = Map<String, dynamic>.from(m);
+    final id = _readRowId(map);
+    if (id == null) continue;
+    result.add(TransactionModel.fromMap(id, map));
+  }
+  return result;
 }

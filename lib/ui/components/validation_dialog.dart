@@ -67,11 +67,12 @@ class SuccessNotificationModalDialog extends BaseModalDialog {
 
   @override
   Widget buildDialogContent(BuildContext context) {
-    if (message == null || message!.trim().isEmpty) {
+    final msg = message;
+    if (msg == null || msg.trim().isEmpty) {
       return const SizedBox.shrink();
     }
     return Text(
-      message!,
+      msg,
       textAlign: TextAlign.center,
       style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 14, height: 1.4),
     );

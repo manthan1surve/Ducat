@@ -121,25 +121,31 @@ abstract class BaseModalDialog extends StatelessWidget {
         crossAxisAlignment: isCentered ? CrossAxisAlignment.center : CrossAxisAlignment.start,
         children: [
           buildDialogHeader(context),
-          Builder(
-            builder: (context) {
-              final content = buildDialogContent(context);
-              if (content is SizedBox && (content.width == 0 || content.width == null) && (content.height == 0 || content.height == null)) {
-                return const SizedBox.shrink();
-              }
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: isCentered ? CrossAxisAlignment.center : CrossAxisAlignment.start,
-                children: [
-                  const SizedBox(height: 14),
-                  RepaintBoundary(
-                    child: scrollableContent
-                        ? SingleChildScrollView(child: content)
-                        : content,
-                  ),
-                ],
-              );
-            },
+          Flexible(
+            child: Builder(
+              builder: (context) {
+                final content = buildDialogContent(context);
+                if (content is SizedBox &&
+                    (content.width == 0 || content.width == null) &&
+                    (content.height == 0 || content.height == null)) {
+                  return const SizedBox.shrink();
+                }
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: isCentered ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+                  children: [
+                    const SizedBox(height: 14),
+                    Flexible(
+                      child: RepaintBoundary(
+                        child: scrollableContent
+                            ? SingleChildScrollView(child: content)
+                            : content,
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
           ),
           if (actions != null && actions.isNotEmpty) ...[
             const SizedBox(height: 28),
@@ -226,7 +232,7 @@ class GlassModalDialog extends BaseModalDialog {
   Widget? buildTitleIcon(BuildContext context) => titleIcon;
 }
 
-/// Displays a modal dialog with a silky smooth scale and fade transition.
+/// Displays a modal dialog with a silky smooth scale transition.
 Future<T?> showSmoothModalDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -242,15 +248,60 @@ Future<T?> showSmoothModalDialog<T>({
     transitionDuration: duration,
     pageBuilder: (context, animation, secondaryAnimation) => builder(context),
     transitionBuilder: (context, animation, secondaryAnimation, child) {
-      final curve = CurvedAnimation(
-        parent: animation,
-        curve: Curves.easeOutCubic,
-        reverseCurve: Curves.easeInCubic,
-      );
-      return ScaleTransition(
-        scale: Tween<double>(begin: 0.94, end: 1.0).animate(curve),
-        child: child,
-      );
+      return _SmoothScaleTransition(animation: animation, child: child);
     },
   );
+}
+
+class _SmoothScaleTransition extends StatefulWidget {
+  final Animation<double> animation;
+  final Widget child;
+
+  const _SmoothScaleTransition({
+    required this.animation,
+    required this.child,
+  });
+
+  @override
+  State<_SmoothScaleTransition> createState() => _SmoothScaleTransitionState();
+}
+
+class _SmoothScaleTransitionState extends State<_SmoothScaleTransition> {
+  late CurvedAnimation _curved;
+  late Animation<double> _scale;
+
+  @override
+  void initState() {
+    super.initState();
+    _setupAnimation(widget.animation);
+  }
+
+  void _setupAnimation(Animation<double> parent) {
+    _curved = CurvedAnimation(
+      parent: parent,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    _scale = Tween<double>(begin: 0.94, end: 1.0).animate(_curved);
+  }
+
+  @override
+  void didUpdateWidget(covariant _SmoothScaleTransition oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animation != widget.animation) {
+      _curved.dispose();
+      _setupAnimation(widget.animation);
+    }
+  }
+
+  @override
+  void dispose() {
+    _curved.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ScaleTransition(scale: _scale, child: widget.child);
+  }
 }

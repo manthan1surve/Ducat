@@ -150,29 +150,36 @@ class _ProfileScreenState extends BaseScreenState<ProfileScreen> with WidgetsBin
                     ],
                   ),
                   child: ClipOval(
-                    child: user?.photoPath != null
-                      ? Image.file(
-                          File(user!.photoPath!),
+                    child: switch (user?.photoPath) {
+                      final String photoPath => Image.file(
+                          File(photoPath),
                           width: 80,
                           height: 80,
+                          cacheWidth: 240,
+                          cacheHeight: 240,
                           fit: BoxFit.cover,
                           errorBuilder: (context, error, stackTrace) => Image.asset(
                             'assets/avatar.png',
                             width: 80,
                             height: 80,
+                            cacheWidth: 240,
+                            cacheHeight: 240,
                             fit: BoxFit.cover,
                             color: Colors.white,
                             colorBlendMode: BlendMode.srcIn,
                           ),
-                        )
-                      : Image.asset(
+                        ),
+                      null => Image.asset(
                           'assets/avatar.png',
                           width: 80,
                           height: 80,
+                          cacheWidth: 240,
+                          cacheHeight: 240,
                           fit: BoxFit.cover,
                           color: Colors.white,
                           colorBlendMode: BlendMode.srcIn,
                         ),
+                    },
                   ),
                 ),
                 Container(
@@ -186,6 +193,8 @@ class _ProfileScreenState extends BaseScreenState<ProfileScreen> with WidgetsBin
                     color: Colors.white,
                     width: 12,
                     height: 12,
+                    cacheWidth: 36,
+                    cacheHeight: 36,
                   ),
                 ),
               ],
@@ -211,6 +220,8 @@ class _ProfileScreenState extends BaseScreenState<ProfileScreen> with WidgetsBin
                     color: Colors.white70,
                     width: 16,
                     height: 16,
+                    cacheWidth: 48,
+                    cacheHeight: 48,
                   ),
                 ),
               ),
@@ -221,6 +232,60 @@ class _ProfileScreenState extends BaseScreenState<ProfileScreen> with WidgetsBin
             user?.email ?? '',
             style: TextStyle(color: Colors.white.withValues(alpha: 0.5), fontSize: 14),
           ),
+          const SizedBox(height: 8),
+          if (user?.username case final uname? when uname.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(100),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.16),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.lock_outline_rounded,
+                    color: Color(0xFF00FF66),
+                    size: 13,
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    '@$uname',
+                    style: GoogleFonts.inter(
+                      color: Colors.white,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            TactileScale(
+              pressedScale: 0.94,
+              onTap: () => _showClaimUsernameDialog(
+                context,
+                context.read<AppProvider>(),
+              ),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(100),
+                ),
+                child: Text(
+                  '+ Claim unique @username',
+                  style: GoogleFonts.inter(
+                    color: Colors.black,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
           const SizedBox(height: 8),
           Row(
             mainAxisSize: MainAxisSize.min,
@@ -808,13 +873,140 @@ class _ProfileScreenState extends BaseScreenState<ProfileScreen> with WidgetsBin
     );
   }
 
+  Future<void> _showClaimUsernameDialog(
+    BuildContext context,
+    AppProvider provider,
+  ) async {
+    final controller = TextEditingController();
+    String? errorMsg;
+    bool saving = false;
+
+    await showSmoothModalDialog<void>(
+      context: context,
+      builder: (dialogCtx) {
+        return StatefulBuilder(
+          builder: (dialogCtx, setDialogState) {
+            return GlassModalDialog(
+              title: 'Claim @username',
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Choose a unique handle so friends can find and follow you. '
+                    'This can only be set once and cannot be changed later.',
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.inter(
+                      color: Colors.white70,
+                      fontSize: 12.5,
+                      height: 1.4,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.05),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: errorMsg != null
+                            ? const Color(0xFFFF2E43).withValues(alpha: 0.6)
+                            : Colors.white.withValues(alpha: 0.14),
+                      ),
+                    ),
+                    child: TextField(
+                      controller: controller,
+                      style: GoogleFonts.inter(color: Colors.white),
+                      textAlign: TextAlign.center,
+                      decoration: InputDecoration(
+                        prefixText: '@',
+                        prefixStyle: GoogleFonts.inter(
+                          color: Colors.white54,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        hintText: 'manthan_99',
+                        hintStyle: GoogleFonts.inter(
+                          color: Colors.white.withValues(alpha: 0.3),
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 14,
+                        ),
+                        border: InputBorder.none,
+                      ),
+                      autofocus: true,
+                    ),
+                  ),
+                  if (errorMsg != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      errorMsg!,
+                      textAlign: TextAlign.center,
+                      style: GoogleFonts.inter(
+                        color: const Color(0xFFFF6B76),
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: saving ? null : () => Navigator.pop(dialogCtx),
+                  child: Text(
+                    'Cancel',
+                    style: GoogleFonts.inter(color: Colors.white70),
+                  ),
+                ),
+                TextButton(
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          FocusManager.instance.primaryFocus?.unfocus();
+                          setDialogState(() {
+                            saving = true;
+                            errorMsg = null;
+                          });
+                          final err = await provider.claimUsername(controller.text);
+                          if (!dialogCtx.mounted) return;
+                          if (err == null) {
+                            Navigator.pop(dialogCtx);
+                            if (context.mounted) {
+                              showSuccessNotification(
+                                context,
+                                'Username claimed!',
+                                'Friends can now find you by @${provider.user?.username ?? ''}.',
+                              );
+                            }
+                          } else {
+                            setDialogState(() {
+                              saving = false;
+                              errorMsg = err;
+                            });
+                          }
+                        },
+                  child: Text(
+                    saving ? 'Claiming...' : 'Lock Username',
+                    style: GoogleFonts.inter(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    ).whenComplete(controller.dispose);
+  }
+
   Future<void> _showEditNameDialog(BuildContext context, AppProvider provider, String currentName) async {
     final TextEditingController controller = TextEditingController(text: currentName);
     return showDialog(
       context: context,
       builder: (context) {
         return GlassModalDialog(
-          title: 'Edit Username',
+          title: 'Edit Display Name',
           content: Container(
             decoration: BoxDecoration(
               color: Colors.white.withValues(alpha: 0.05),
@@ -826,7 +1018,7 @@ class _ProfileScreenState extends BaseScreenState<ProfileScreen> with WidgetsBin
               style: const TextStyle(color: Colors.white),
               textAlign: TextAlign.center,
               decoration: InputDecoration(
-                hintText: 'Enter new username',
+                hintText: 'Enter display name',
                 hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.3)),
                 contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
                 border: InputBorder.none,
@@ -855,7 +1047,7 @@ class _ProfileScreenState extends BaseScreenState<ProfileScreen> with WidgetsBin
           ],
         );
       },
-    );
+    ).whenComplete(controller.dispose);
   }
 }
 

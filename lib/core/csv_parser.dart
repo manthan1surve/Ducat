@@ -1,4 +1,6 @@
 class CsvParser {
+  static final RegExp _lineBreakRegex = RegExp(r'\r\n|\r|\n');
+
   /// Cleans the raw CSV input string by stripping byte order marks (BOM)
   /// and any separator metadata headers (e.g. `sep=;`).
   static String cleanCsvString(String input) {
@@ -7,7 +9,7 @@ class CsvParser {
       cleaned = cleaned.substring(1).trim();
     }
     if (cleaned.toLowerCase().startsWith('sep=')) {
-      final newlineIndex = cleaned.indexOf(RegExp(r'\r\n|\r|\n'));
+      final newlineIndex = cleaned.indexOf(_lineBreakRegex);
       if (newlineIndex != -1) {
         cleaned = cleaned.substring(newlineIndex).trim();
       }
@@ -18,7 +20,7 @@ class CsvParser {
   /// Detects the field delimiter by sampling up to 10 rows and scoring
   /// potential delimiters (, ; \t |) based on volume and consistency.
   static String detectCsvDelimiter(String csvString) {
-    final lines = csvString.split(RegExp(r'\r\n|\r|\n'));
+    final lines = csvString.split(_lineBreakRegex);
     final candidates = [',', ';', '\t', '|'];
     String bestDelimiter = ',';
     int maxScore = -1;

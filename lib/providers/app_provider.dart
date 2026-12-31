@@ -1,59 +1,199 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
-import 'package:flutter/foundation.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:google_sign_in/google_sign_in.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:io' as dart_io;
-import 'package:intl/intl.dart';
-import 'package:csv/csv.dart';
-import 'package:file_picker/file_picker.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
-import 'package:image_picker/image_picker.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../core/app_logger.dart';
 import '../models/models.dart';
-import '../core/csv_parser.dart';
+import '../services/csv_service.dart';
 import '../services/local_store.dart';
+import '../services/social_directory_service.dart';
+import '../services/sync_service.dart';
+import 'budgets_controller.dart';
+import 'splits_controller.dart';
 
+/// Root application coordinator exposing read-only unmodifiable ledger views
+/// and delegating sync, CSV I/O, social directory, budgets, and 1-on-1 splits
+/// to focused service and controller modules.
 class AppProvider extends ChangeNotifier {
   AppUser? user;
-  List<Account> accounts = [];
-  List<TransactionModel> transactions = [];
-  List<CategoryModel> categories = [];
-  List<DebtModel> debts = [];
   bool loading = true;
   bool hasSeenOnboarding = false;
   bool shouldShowFeatureTour = false;
   bool shouldSelectCurrency = false;
-  CurrencyModel currency = CurrencyModel(code: 'USD', symbol: '\$', name: 'United States Dollar');
+  CurrencyModel currency =
+      CurrencyModel(code: 'USD', symbol: '\$', name: 'United States Dollar');
   DateTime currentDate = DateTime.now();
-
 
   final FirebaseFirestore _db = FirebaseFirestore.instance;
   final FirebaseAuth _auth = FirebaseAuth.instance;
 
-  // Auto-sync state
-  bool _syncPending = false;
-  bool get isSynced => !_syncPending;
-  Timer? _syncDebounce;
-  List<Map<String, dynamic>> _pendingDeltas = [];
+  late final SyncService _sync;
+  late final SocialDirectoryService _social;
+  late final BudgetsController _budgetsCtrl;
+  late final SplitsController _splitsCtrl;
+
+  List<Account> _accounts = const [];
+  UnmodifiableListView<Account> _accountsView = UnmodifiableListView(const []);
+
+  List<TransactionModel> _transactions = const [];
+  UnmodifiableListView<TransactionModel> _transactionsView =
+      UnmodifiableListView(const []);
+
+  List<CategoryModel> _categories = const [];
+  UnmodifiableListView<CategoryModel> _categoriesView =
+      UnmodifiableListView(const []);
 
   StreamSubscription? _connectivitySub;
   StreamSubscription? _authSub;
+  bool _disposed = false;
+
+  UnmodifiableListView<Account> get accounts => _accountsView;
+  UnmodifiableListView<TransactionModel> get transactions => _transactionsView;
+  UnmodifiableListView<CategoryModel> get categories => _categoriesView;
+  UnmodifiableListView<DebtModel> get debts => _splitsCtrl.debts;
+  UnmodifiableListView<SplitEntryModel> get splitEntries =>
+      _splitsCtrl.splitEntries;
+  UnmodifiableListView<BudgetModel> get budgets => _budgetsCtrl.budgets;
+  UnmodifiableListView<FriendModel> get friends => _splitsCtrl.friends;
+
+  List<FriendSplitSummary> get friendSplitSummaries =>
+      _splitsCtrl.friendSplitSummaries;
+  int get unsettledSplitsCount => _splitsCtrl.unsettledSplitsCount;
+  List<FriendModel> get allSplitFriendChoices =>
+      _splitsCtrl.allSplitFriendChoices;
+
+  bool get isSynced => _sync.isSynced;
+  static RegExp get usernameRegex => SocialDirectoryService.usernameRegex;
 
   AppProvider() {
+    _sync = SyncService(db: _db, onStateChanged: _safeNotify);
+    _social = SocialDirectoryService(_db);
+    _budgetsCtrl = BudgetsController(
+      sync: _sync,
+      isSignedIn: () => user != null,
+      scheduleSync: _scheduleSyncToCloud,
+    )..addListener(_safeNotify);
+    _splitsCtrl = SplitsController(
+      db: _db,
+      sync: _sync,
+      isSignedIn: () => user != null,
+      scheduleSync: _scheduleSyncToCloud,
+      adjustAccountBalance: _adjustAccountBalance,
+      getDefaultAccountId: () =>
+          _accounts.isNotEmpty ? _accounts.first.id : '',
+      getOrCreateBadDebtCategory: _getOrCreateBadDebtCategory,
+      insertExpenseTransaction: _insertExpenseTransaction,
+      removeTransactionById: _removeTransactionById,
+    )..addListener(_safeNotify);
     _init();
   }
 
+  void _safeNotify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  void _setAccounts(List<Account> next) {
+    _accounts = next;
+    _accountsView = UnmodifiableListView(_accounts);
+  }
+
+  void _setTransactions(List<TransactionModel> next) {
+    _transactions = next;
+    _transactionsView = UnmodifiableListView(_transactions);
+  }
+
+  void _setCategories(List<CategoryModel> next) {
+    _categories = next;
+    _categoriesView = UnmodifiableListView(_categories);
+  }
+
+  void _clearLedgerInMemory() {
+    _setAccounts(const []);
+    _setTransactions(const []);
+    _setCategories(const []);
+    _splitsCtrl.clear();
+    _budgetsCtrl.clear();
+    _sync.clearInMemory();
+  }
+
+  // ── Callbacks shared with SplitsController ────────────────────────────────
+
+  Account? _adjustAccountBalance(String accountId, double delta) {
+    final idx = _accounts.indexWhere((a) => a.id == accountId);
+    if (idx == -1) return null;
+    final acc = _accounts[idx];
+    final updated = Account(
+      id: acc.id,
+      name: acc.name,
+      balance: acc.balance + delta,
+      createdAt: acc.createdAt,
+      position: acc.position,
+    );
+    _setAccounts(List<Account>.from(_accounts)..[idx] = updated);
+    return updated;
+  }
+
+  ({CategoryModel category, bool created}) _getOrCreateBadDebtCategory() {
+    for (final c in _categories) {
+      final normalized = c.name.trim().toLowerCase();
+      if (c.type == 'expense' &&
+          (normalized == 'bad debt' || normalized == 'bad debts')) {
+        return (category: c, created: false);
+      }
+    }
+    final created = CategoryModel(
+      id: _db.collection('_').doc().id,
+      name: 'Bad Debt',
+      icon: '💸',
+      type: 'expense',
+    );
+    _setCategories([..._categories, created]);
+    return (category: created, created: true);
+  }
+
+  TransactionModel _insertExpenseTransaction({
+    required double amount,
+    required String categoryId,
+    required String accountId,
+    required String note,
+    required int date,
+  }) {
+    final tx = TransactionModel(
+      id: _db.collection('_').doc().id,
+      amount: amount,
+      type: 'expense',
+      categoryId: categoryId,
+      accountId: accountId,
+      note: note,
+      date: date,
+    );
+    _setTransactions(
+      [tx, ..._transactions]..sort((a, b) => b.date.compareTo(a.date)),
+    );
+    return tx;
+  }
+
+  bool _removeTransactionById(String txId) {
+    final existed = _transactions.any((t) => t.id == txId);
+    if (!existed) return false;
+    _setTransactions(_transactions.where((t) => t.id != txId).toList());
+    return true;
+  }
+
+  // ── Lifecycle & Auth Hydration ────────────────────────────────────────────
 
   Future<void> _init() async {
-    // Disable Firestore SDK disk cache — LocalStore owns all persistence.
     _db.settings = const Settings(persistenceEnabled: false);
 
-    // Preload fonts with 200ms timeout in parallel with local data hydration while LoadingSpinner is active
     final fontPreloadFuture = Future(() async {
       try {
         await GoogleFonts.pendingFonts([
@@ -64,43 +204,48 @@ class AppProvider extends ChangeNotifier {
     });
 
     final localHydrationFuture = Future(() async {
-      _syncPending = await LocalStore.getPendingSync();
-      _pendingDeltas = await LocalStore.loadPendingDeltas();
-      if (_pendingDeltas.isNotEmpty) {
-        _syncPending = true;
-      }
+      await _sync.hydrate();
       await _loadCurrency();
       await _loadOnboardingStatus();
     });
 
     await Future.wait([fontPreloadFuture, localHydrationFuture]);
 
-    // Listen to network status changes to automatically trigger pending syncs
-    _connectivitySub = Connectivity().onConnectivityChanged.listen((List<ConnectivityResult> results) async {
+    _connectivitySub = Connectivity()
+        .onConnectivityChanged
+        .listen((List<ConnectivityResult> results) async {
       if (results.any((r) => r != ConnectivityResult.none)) {
-        final pending = await LocalStore.getPendingSync();
-        if ((pending || _pendingDeltas.isNotEmpty) && user != null) {
-          debugPrint('[AppProvider] Internet restored — triggering automatic pending delta sync.');
-          _scheduleSyncToCloud();
-        }
+        await _sync.handleConnectivityRestored(
+          getUid: () => user?.uid,
+          pushFull: _pushSnapshotForUid,
+        );
       }
     });
-
 
     _authSub = _auth.authStateChanges().listen((User? firebaseUser) async {
       if (firebaseUser != null) {
         final prefs = await SharedPreferences.getInstance();
-        final rawPhotoPath = prefs.getString('profile_photo_${firebaseUser.uid}');
-        // Clear stale cached path if the file no longer exists on disk
+        final rawPhotoPath =
+            prefs.getString('profile_photo_${firebaseUser.uid}');
         String? photoPath = rawPhotoPath;
-        if (rawPhotoPath != null && !dart_io.File(rawPhotoPath).existsSync()) {
+        if (rawPhotoPath != null &&
+            !dart_io.File(rawPhotoPath).existsSync()) {
           await prefs.remove('profile_photo_${firebaseUser.uid}');
           photoPath = null;
         }
         final name = prefs.getString('profile_name_${firebaseUser.uid}');
-        shouldShowFeatureTour = !(prefs.getBool('has_seen_feature_tour_${firebaseUser.uid}') ?? false);
-        user = AppUser(uid: firebaseUser.uid, email: firebaseUser.email ?? '', photoPath: photoPath, name: name);
-        // Restore photo from Firestore if not present locally
+        final username =
+            prefs.getString('profile_username_${firebaseUser.uid}');
+        shouldShowFeatureTour =
+            !(prefs.getBool('has_seen_feature_tour_${firebaseUser.uid}') ??
+                false);
+        user = AppUser(
+          uid: firebaseUser.uid,
+          email: firebaseUser.email ?? '',
+          photoPath: photoPath,
+          name: name,
+          username: username,
+        );
         if (photoPath == null) {
           _restorePhotoFromFirestore(firebaseUser.uid);
         }
@@ -109,63 +254,66 @@ class AppProvider extends ChangeNotifier {
         user = null;
         shouldShowFeatureTour = false;
         shouldSelectCurrency = false;
-        accounts = [];
-        transactions = [];
-        categories = [];
-        _pendingDeltas = [];
+        _clearLedgerInMemory();
         loading = false;
-        notifyListeners();
+        _safeNotify();
       }
     });
   }
 
-
   @override
   void dispose() {
+    _disposed = true;
     _connectivitySub?.cancel();
     _authSub?.cancel();
-    _syncDebounce?.cancel();
+    _budgetsCtrl.removeListener(_safeNotify);
+    _splitsCtrl.removeListener(_safeNotify);
+    _budgetsCtrl.dispose();
+    _splitsCtrl.dispose();
+    _sync.dispose();
     super.dispose();
   }
+
+  // ── Onboarding, Currency & Navigation Date ────────────────────────────────
 
   Future<void> _loadOnboardingStatus() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       hasSeenOnboarding = prefs.getBool('has_seen_onboarding') ?? false;
-      notifyListeners();
+      _safeNotify();
     } catch (e) {
-      debugPrint('Failed to load onboarding status: \$e');
+      AppLogger.log('AppProvider', 'Failed to load onboarding status: $e');
     }
   }
 
   Future<void> completeOnboarding() async {
     hasSeenOnboarding = true;
-    notifyListeners();
+    _safeNotify();
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool('has_seen_onboarding', true);
     } catch (e) {
-      debugPrint('Failed to save onboarding status: \$e');
+      AppLogger.log('AppProvider', 'Failed to save onboarding status: $e');
     }
   }
 
   Future<void> completeFeatureTour() async {
     shouldShowFeatureTour = false;
-    notifyListeners();
+    _safeNotify();
     final uid = user?.uid;
     if (uid == null) return;
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool('has_seen_feature_tour_$uid', true);
     } catch (e) {
-      debugPrint('Failed to save feature tour status: $e');
+      AppLogger.log('AppProvider', 'Failed to save feature tour status', error: e);
     }
   }
 
   Future<void> replayFeatureTour() async {
     if (user == null) return;
     shouldShowFeatureTour = true;
-    notifyListeners();
+    _safeNotify();
   }
 
   Future<void> completeCurrencySelection(CurrencyModel newCurrency) async {
@@ -177,7 +325,7 @@ class AppProvider extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool('currency_selected_$uid', true);
     } catch (e) {
-      debugPrint('Failed to save currency selection flag: $e');
+      AppLogger.log('AppProvider', 'Failed to save currency selection flag', error: e);
     }
   }
 
@@ -187,8 +335,6 @@ class AppProvider extends ChangeNotifier {
       final savedCurrency = prefs.getString('user_currency');
       if (savedCurrency != null) {
         final decoded = CurrencyModel.fromMap(json.decode(savedCurrency));
-
-        // Auto-fix corrupted symbols cached from a previous encoding issue
         const fixedSymbols = {
           'INR': '₹',
           'GBP': '£',
@@ -197,176 +343,344 @@ class AppProvider extends ChangeNotifier {
           'AED': 'د.إ',
         };
         final correctedSymbol = fixedSymbols[decoded.code] ?? decoded.symbol;
-
         currency = CurrencyModel(
           code: decoded.code,
           symbol: correctedSymbol,
           name: decoded.name,
         );
-        notifyListeners();
+        _safeNotify();
       }
     } catch (e) {
-      debugPrint('Failed to load currency: \$e');
+      AppLogger.log('AppProvider', 'Failed to load currency: $e');
     }
   }
 
   Future<void> updateCurrency(CurrencyModel newCurrency) async {
+    final uid = user?.uid;
     currency = newCurrency;
-    notifyListeners();
+    _safeNotify();
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('user_currency', json.encode(newCurrency.toMap()));
-      
-      if (user != null) {
-        await _db.collection('users').doc(user!.uid).set({
+      if (uid != null) {
+        await _db.collection('users').doc(uid).set({
           'currency': newCurrency.toMap(),
         }, SetOptions(merge: true));
       }
     } catch (e) {
-      debugPrint('Failed to save currency: $e');
+      AppLogger.log('AppProvider', 'Failed to save currency', error: e);
     }
   }
 
   void setCurrentDate(DateTime date) {
     currentDate = date;
-    notifyListeners();
+    _safeNotify();
   }
 
+  // ── Social Directory Delegation ───────────────────────────────────────────
 
-  Future<void> refreshData() async {
-    await _fetchUserData();
+  Future<String?> claimUsername(String rawUsername) async {
+    final u = user;
+    if (u == null) return 'Please sign in first.';
+    return _social.claimUsername(
+      user: u,
+      rawUsername: rawUsername,
+      onUsernameResolved: (resolved) {
+        final active = user;
+        if (active == null || active.uid != u.uid) return;
+        user = AppUser(
+          uid: active.uid,
+          email: active.email,
+          photoPath: active.photoPath,
+          name: active.name,
+          username: resolved,
+        );
+        _safeNotify();
+      },
+    );
   }
+
+  Future<void> _publishPublicProfile() async {
+    final u = user;
+    if (u == null) return;
+    await _social.publishPublicProfile(
+      user: u,
+      onUsernameResolved: (resolved) {
+        final active = user;
+        if (active == null || active.uid != u.uid) return;
+        user = AppUser(
+          uid: active.uid,
+          email: active.email,
+          photoPath: active.photoPath,
+          name: active.name,
+          username: resolved,
+        );
+        _safeNotify();
+      },
+    );
+  }
+
+  Future<List<FriendModel>> searchAppUsers(String rawQuery) async {
+    final u = user;
+    if (u == null) return const [];
+    return _social.searchAppUsers(currentUid: u.uid, rawQuery: rawQuery);
+  }
+
+  Future<FriendModel?> followAppUser(FriendModel profile) =>
+      _splitsCtrl.followAppUser(profile);
+
+  Future<FriendModel?> addManualFriend(String name) =>
+      _splitsCtrl.addManualFriend(name);
+
+  Future<void> removeFriend(String id) => _splitsCtrl.removeFriend(id);
+
+  // ── Cloud Sync & Data Restoration ─────────────────────────────────────────
+
+  void _scheduleSyncToCloud() {
+    _sync.scheduleSync(
+      getUid: () => user?.uid,
+      pushFull: _pushSnapshotForUid,
+    );
+  }
+
+  Future<void> syncOnline() async {
+    final uid = user?.uid;
+    if (uid == null) return;
+    await _sync.syncOnline(uid: uid, pushFull: _pushSnapshotForUid);
+  }
+
+  Future<void> _pushSnapshotForUid(String uid) {
+    return _sync.pushFullSnapshot(
+      uid: uid,
+      accounts: _accounts,
+      transactions: _transactions,
+      categories: _categories,
+      debts: _splitsCtrl.debts,
+      splitEntries: _splitsCtrl.splitEntries,
+      budgets: _budgetsCtrl.budgets,
+      friends: _splitsCtrl.friends,
+    );
+  }
+
+  Future<void> refreshData() => _fetchUserData();
 
   Future<void> _fetchUserData() async {
     if (user == null) return;
 
-    // 1. Load local cache immediately in parallel — UI renders with no network wait.
-    final results = await Future.wait([
-      LocalStore.loadAccounts(),
-      LocalStore.loadTransactions(),
-      LocalStore.loadCategories(),
-      LocalStore.loadDebts(),
+    final accountsFut = LocalStore.loadAccounts();
+    final txFut = LocalStore.loadTransactions();
+    final categoriesFut = LocalStore.loadCategories();
+    final debtsFut = LocalStore.loadDebts();
+    final splitsFut = LocalStore.loadSplitEntries();
+    final budgetsFut = LocalStore.loadBudgets();
+    final friendsFut = LocalStore.loadFriends();
+    await Future.wait([
+      accountsFut,
+      txFut,
+      categoriesFut,
+      debtsFut,
+      splitsFut,
+      budgetsFut,
+      friendsFut,
     ]);
-    final localAccounts = results[0] as List<Account>;
-    final localTransactions = results[1] as List<TransactionModel>;
-    final localCategories = results[2] as List<CategoryModel>;
-    final localDebts = results[3] as List<DebtModel>;
-    
+
+    final localAccounts = await accountsFut;
+    final localTransactions = await txFut;
+    final localCategories = await categoriesFut;
+    final localDebts = await debtsFut;
+    final localSplits = await splitsFut;
+    final localBudgets = await budgetsFut;
+    final localFriends = await friendsFut;
+
     final hasCachedData = localAccounts.isNotEmpty ||
         localTransactions.isNotEmpty ||
         localCategories.isNotEmpty ||
-        localDebts.isNotEmpty;
+        localDebts.isNotEmpty ||
+        localSplits.isNotEmpty ||
+        localBudgets.isNotEmpty ||
+        localFriends.isNotEmpty;
 
     if (hasCachedData) {
-      accounts = localAccounts;
-      transactions = localTransactions;
-      categories = localCategories;
-      debts = localDebts;
-      _sortAccounts();
+      _setAccounts(_sortedAccounts(localAccounts));
+      _setTransactions(localTransactions);
+      _setCategories(localCategories);
+      _splitsCtrl.replaceAll(
+        debts: localDebts,
+        splitEntries: localSplits,
+        friends: localFriends,
+      );
+      _budgetsCtrl.replaceAll(localBudgets);
+      await _splitsCtrl.migrateDebtsToSplitsIfNeeded();
       loading = false;
-      notifyListeners();
+      _safeNotify();
+      unawaited(_publishPublicProfile());
     } else {
       loading = true;
-      notifyListeners();
-      // If there is no local data (e.g., fresh login or install), automatically attempt to restore from cloud.
+      _safeNotify();
       try {
         await _restoreFromCloud();
       } catch (e) {
-        debugPrint('Auto-restore failed: $e');
-        // If it fails (e.g. offline), we stop loading so UI isn't stuck.
+        AppLogger.log('AppProvider', 'Auto-restore failed', error: e);
         loading = false;
-        notifyListeners();
+        _safeNotify();
       }
     }
   }
 
-  /// Pull data from Firestore to populate local state/cache on fresh startup or login.
   Future<void> _restoreFromCloud() async {
-    if (user == null) return;
+    final uid = user?.uid;
+    if (uid == null) return;
     loading = true;
-    notifyListeners();
+    _safeNotify();
     try {
-      final uid = user!.uid;
-      final accountsRef = _db.collection('users').doc(uid).collection('accounts');
-      final transRef = _db.collection('users').doc(uid).collection('transactions');
-      final categoriesRef = _db.collection('users').doc(uid).collection('categories');
-      final debtsRef = _db.collection('users').doc(uid).collection('debts');
+      final userRef = _db.collection('users').doc(uid);
+      final accountsRef = userRef.collection('accounts');
+      final transRef = userRef.collection('transactions');
+      final categoriesRef = userRef.collection('categories');
+      final debtsRef = userRef.collection('debts');
+      final splitsRef = userRef.collection('split_entries');
+      final budgetsRef = userRef.collection('budgets');
+      final friendsRef = userRef.collection('friends');
 
-      // Pull user currency preference.
       final prefs = await SharedPreferences.getInstance();
-      final userDoc = await _db.collection('users').doc(uid).get().timeout(const Duration(seconds: 15));
+      final userDoc =
+          await userRef.get().timeout(const Duration(seconds: 15));
       final userData = userDoc.data();
-      final hasCloudCurrency = userDoc.exists && userData != null && userData.containsKey('currency');
-      final hasCloudStarterSeeded = userDoc.exists && userData?['starterSeeded'] == true;
+      final hasCloudCurrency =
+          userDoc.exists && userData != null && userData.containsKey('currency');
+      final hasCloudStarterSeeded =
+          userDoc.exists && userData?['starterSeeded'] == true;
+      final cloudUsername = (userData?['username'] ?? '').toString().trim();
+      if (cloudUsername.isNotEmpty) {
+        await prefs.setString('profile_username_$uid', cloudUsername);
+        final activeUser = user;
+        if (activeUser == null || activeUser.uid != uid) return;
+        user = AppUser(
+          uid: uid,
+          email: activeUser.email,
+          photoPath: activeUser.photoPath,
+          name: activeUser.name,
+          username: cloudUsername,
+        );
+      }
       if (hasCloudCurrency) {
         final decoded = CurrencyModel.fromMap(userData['currency']);
         const fixedSymbols = {
-          'INR': '₹', 'GBP': '£', 'EUR': '€', 'JPY': '¥', 'AED': 'د.إ',
+          'INR': '₹',
+          'GBP': '£',
+          'EUR': '€',
+          'JPY': '¥',
+          'AED': 'د.إ',
         };
         final correctedSymbol = fixedSymbols[decoded.code] ?? decoded.symbol;
-        currency = CurrencyModel(code: decoded.code, symbol: correctedSymbol, name: decoded.name);
+        currency = CurrencyModel(
+          code: decoded.code,
+          symbol: correctedSymbol,
+          name: decoded.name,
+        );
         await prefs.setString('user_currency', json.encode(currency.toMap()));
         await prefs.setBool('currency_selected_$uid', true);
         shouldSelectCurrency = false;
       }
 
-      final accountsSnap = await accountsRef.get().timeout(const Duration(seconds: 15));
+      final accountsSnap =
+          await accountsRef.get().timeout(const Duration(seconds: 15));
       final results = await Future.wait([
         transRef.orderBy('date', descending: true).limit(2000).get(),
         categoriesRef.get(),
         debtsRef.get(),
+        splitsRef.get(),
+        budgetsRef.get(),
+        friendsRef.get(),
       ]).timeout(const Duration(seconds: 15));
+
       final transSnap = results[0];
-      final catSnap   = results[1];
+      final catSnap = results[1];
       final debtsSnap = results[2];
+      final splitsSnap = results[3];
+      final budgetsSnap = results[4];
+      final friendsSnap = results[5];
 
       final hasAnyCloudData = accountsSnap.docs.isNotEmpty ||
           transSnap.docs.isNotEmpty ||
           catSnap.docs.isNotEmpty ||
-          debtsSnap.docs.isNotEmpty;
+          debtsSnap.docs.isNotEmpty ||
+          splitsSnap.docs.isNotEmpty ||
+          budgetsSnap.docs.isNotEmpty ||
+          friendsSnap.docs.isNotEmpty;
 
       if (!hasCloudCurrency) {
         final alreadySelected = prefs.getBool('currency_selected_$uid') ?? false;
         shouldSelectCurrency = !hasAnyCloudData && !alreadySelected;
       }
 
-      accounts     = accountsSnap.docs.map((d) => Account.fromMap(d.id, d.data())).toList();
-      transactions = transSnap.docs.map((d) => TransactionModel.fromMap(d.id, d.data())).toList();
-      categories   = catSnap.docs.map((d) => CategoryModel.fromMap(d.id, d.data())).toList();
-      debts        = debtsSnap.docs.map((d) => DebtModel.fromMap(d.id, d.data())).toList()
-        ..sort((a, b) => b.date.compareTo(a.date));
+      _setAccounts(
+        _sortedAccounts(
+          accountsSnap.docs.map((d) => Account.fromMap(d.id, d.data())).toList(),
+        ),
+      );
+      _setTransactions(
+        transSnap.docs
+            .map((d) => TransactionModel.fromMap(d.id, d.data()))
+            .toList(),
+      );
+      _setCategories(
+        catSnap.docs.map((d) => CategoryModel.fromMap(d.id, d.data())).toList(),
+      );
+      _splitsCtrl.replaceAll(
+        debts: debtsSnap.docs
+            .map((d) => DebtModel.fromMap(d.id, d.data()))
+            .toList()
+          ..sort((a, b) => b.date.compareTo(a.date)),
+        splitEntries: splitsSnap.docs
+            .map((d) => SplitEntryModel.fromMap(d.id, d.data()))
+            .toList()
+          ..sort((a, b) => b.date.compareTo(a.date)),
+        friends: friendsSnap.docs
+            .map((d) => FriendModel.fromMap(d.id, d.data()))
+            .toList()
+          ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase())),
+      );
+      _budgetsCtrl.replaceAll(
+        budgetsSnap.docs
+            .map((d) => BudgetModel.fromMap(d.id, d.data()))
+            .toList()
+          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt)),
+      );
 
-      final alreadySeededLocally = prefs.getBool('starter_seeded_$uid') ?? false;
+      await _splitsCtrl.migrateDebtsToSplitsIfNeeded();
+      unawaited(_publishPublicProfile());
+
+      final alreadySeededLocally =
+          prefs.getBool('starter_seeded_$uid') ?? false;
       if (!hasAnyCloudData && !hasCloudStarterSeeded && !alreadySeededLocally) {
         await _seedStarterData(uid, prefs);
       } else if (hasAnyCloudData && !alreadySeededLocally) {
         await prefs.setBool('starter_seeded_$uid', true);
       }
 
-      _sortAccounts();
       loading = false;
       await _saveAllToLocal();
       await LocalStore.setLastSyncedAt(DateTime.now());
-      notifyListeners();
+      _safeNotify();
     } catch (e) {
-      debugPrint('[AppProvider] Firestore restore error: $e');
+      AppLogger.log('AppProvider', 'Firestore restore error', error: e);
       loading = false;
-      notifyListeners();
+      _safeNotify();
       rethrow;
     }
   }
 
-  /// Seeds default Bank & Cash accounts (0 balance) and common categories once for brand-new users.
   Future<void> _seedStarterData(String uid, SharedPreferences prefs) async {
     final seed = buildStarterData(nextId: () => _db.collection('_').doc().id);
-    accounts = seed.accounts;
-    categories = seed.categories;
+    _setAccounts(_sortedAccounts(seed.accounts));
+    _setCategories(seed.categories);
 
     for (final acc in seed.accounts) {
-      _enqueueDelta('accounts', acc.id, 'set', acc.toMap());
+      _sync.enqueueDelta('accounts', acc.id, 'set', acc.toMap());
     }
     for (final cat in seed.categories) {
-      _enqueueDelta('categories', cat.id, 'set', cat.toMap());
+      _sync.enqueueDelta('categories', cat.id, 'set', cat.toMap());
     }
     await prefs.setBool('starter_seeded_$uid', true);
     try {
@@ -375,260 +689,118 @@ class AppProvider extends ChangeNotifier {
         SetOptions(merge: true),
       );
     } catch (e) {
-      debugPrint('[AppProvider] Failed to mark starterSeeded in Firestore: $e');
+      AppLogger.log(
+        'AppProvider',
+        'Failed to mark starterSeeded in Firestore',
+        error: e,
+      );
     }
     _scheduleSyncToCloud();
   }
 
-  /// Explicitly syncs local state with Firestore online.
-  Future<void> syncOnline() async {
-    if (user == null) return;
-    try {
-      final result = await Connectivity().checkConnectivity();
-      if (result.contains(ConnectivityResult.none)) {
-        throw Exception('No internet connection available.');
-      }
-    } catch (e) {
-      if (e.toString().contains('internet connection')) rethrow;
-    }
-
-    _syncPending = true;
-    notifyListeners();
-    try {
-      if (_pendingDeltas.isNotEmpty) {
-        await _flushDeltasToFirestore();
-      } else {
-        await _pushToFirestore();
-      }
-      if (_syncPending) {
-        throw Exception('Cloud sync could not be completed.');
-      }
-    } catch (e) {
-      _syncPending = true;
-      notifyListeners();
-      rethrow;
-    }
-  }
-
-  void _enqueueDelta(String collection, String id, String op, Map<String, dynamic>? data) {
-    _pendingDeltas.removeWhere((d) => d['collection'] == collection && d['id'] == id);
-    _pendingDeltas.add({
-      'collection': collection,
-      'id': id,
-      'op': op,
-      'data': ?data,
-      'timestamp': DateTime.now().millisecondsSinceEpoch,
-    });
-    _syncPending = true;
-    LocalStore.setPendingSync(true);
-    LocalStore.savePendingDeltas(_pendingDeltas);
-  }
-
-  /// Schedules an automatic background sync of pending deltas to Firestore.
-  /// Debounced so rapid mutations are batched into a single upload.
-  void _scheduleSyncToCloud() {
-    if (user == null) return;
-    _syncDebounce?.cancel();
-    _syncDebounce = Timer(const Duration(milliseconds: 600), () async {
-      if (user == null) return;
-      try {
-        final result = await Connectivity().checkConnectivity();
-        if (result.contains(ConnectivityResult.none)) {
-          debugPrint('[AppProvider] Offline — delta sync deferred, marking sync pending.');
-          final changed = !_syncPending;
-          _syncPending = true;
-          await LocalStore.setPendingSync(true);
-          if (changed) notifyListeners();
-          return;
-        }
-        try {
-          if (_pendingDeltas.isNotEmpty) {
-            await _flushDeltasToFirestore();
-          } else if (_syncPending) {
-            await _pushToFirestore();
-          }
-        } catch (e) {
-          debugPrint('[AppProvider] Background delta sync failed: $e');
-          final changed = !_syncPending;
-          _syncPending = true;
-          await LocalStore.setPendingSync(true);
-          if (changed) notifyListeners();
-        }
-      } catch (e) {
-        if (e.toString().contains('internet connection')) {
-          final changed = !_syncPending;
-          _syncPending = true;
-          await LocalStore.setPendingSync(true);
-          if (changed) notifyListeners();
-        }
-      }
-    });
-  }
-
-  /// Flushes queued delta mutations (document sets & deletes) to Firestore in a minimal batch.
-  Future<void> _flushDeltasToFirestore() async {
-    if (user == null) return;
-    if (_pendingDeltas.isEmpty) {
-      final changed = _syncPending;
-      _syncPending = false;
-      await LocalStore.setPendingSync(false);
-      if (changed) notifyListeners();
-      return;
-    }
-
-    try {
-      final uid = user!.uid;
-      final deltasToFlush = List<Map<String, dynamic>>.from(_pendingDeltas);
-      WriteBatch batch = _db.batch();
-      int ops = 0;
-
-      Future<void> flushBatch() async {
-        if (ops > 0) {
-          await batch.commit();
-          batch = _db.batch();
-          ops = 0;
-        }
-      }
-
-      for (final delta in deltasToFlush) {
-        final col = delta['collection'] as String;
-        final docId = delta['id'] as String;
-        final op = delta['op'] as String;
-        final docRef = _db.collection('users').doc(uid).collection(col).doc(docId);
-
-        if (op == 'delete') {
-          batch.delete(docRef);
-        } else {
-          final data = Map<String, dynamic>.from(delta['data'] as Map);
-          batch.set(docRef, data, SetOptions(merge: true));
-        }
-        if (++ops >= 450) {
-          await flushBatch();
-        }
-      }
-      await flushBatch();
-
-      // Remove successfully flushed deltas
-      _pendingDeltas.removeWhere((d) => deltasToFlush.contains(d));
-      await LocalStore.savePendingDeltas(_pendingDeltas);
-      await LocalStore.setLastSyncedAt(DateTime.now());
-      _syncPending = _pendingDeltas.isNotEmpty;
-      await LocalStore.setPendingSync(_syncPending);
-      notifyListeners();
-      debugPrint('[AppProvider] Successfully flushed ${deltasToFlush.length} delta(s) to Firestore.');
-    } catch (e) {
-      _syncPending = true;
-      await LocalStore.setPendingSync(true);
-      notifyListeners();
-      debugPrint('[AppProvider] Error flushing deltas to Firestore: $e');
-      rethrow;
-    }
-  }
-
-  /// Fallback: Pushes full in-memory state to Firestore (e.g. manual full backup).
-  Future<void> _pushToFirestore() async {
-    if (user == null) return;
-    try {
-      final uid = user!.uid;
-      final accountsRef   = _db.collection('users').doc(uid).collection('accounts');
-      final transRef      = _db.collection('users').doc(uid).collection('transactions');
-      final categoriesRef = _db.collection('users').doc(uid).collection('categories');
-      final debtsRef      = _db.collection('users').doc(uid).collection('debts');
-
-      WriteBatch batch = _db.batch();
-      int ops = 0;
-
-      Future<void> flush() async {
-        if (ops > 0) { await batch.commit(); batch = _db.batch(); ops = 0; }
-      }
-
-      for (final a in accounts) {
-        batch.set(accountsRef.doc(a.id), a.toMap());
-        if (++ops >= 450) await flush();
-      }
-      for (final t in transactions) {
-        batch.set(transRef.doc(t.id), t.toMap());
-        if (++ops >= 450) await flush();
-      }
-      for (final c in categories) {
-        batch.set(categoriesRef.doc(c.id), c.toMap());
-        if (++ops >= 450) await flush();
-      }
-      for (final d in debts) {
-        batch.set(debtsRef.doc(d.id), d.toMap());
-        if (++ops >= 450) await flush();
-      }
-      await flush();
-      _pendingDeltas.clear();
-      await LocalStore.savePendingDeltas([]);
-      await LocalStore.setLastSyncedAt(DateTime.now());
-      await LocalStore.setPendingSync(false);
-      _syncPending = false;
-      notifyListeners();
-      debugPrint('[AppProvider] Full push to Firestore successful.');
-    } catch (e) {
-      _syncPending = true;
-      await LocalStore.setPendingSync(true);
-      notifyListeners();
-      debugPrint('[AppProvider] Full push error: $e');
-    }
-  }
-
-  void _sortAccounts() {
-    accounts.sort((a, b) {
+  static List<Account> _sortedAccounts(List<Account> input) {
+    final copy = List<Account>.from(input);
+    copy.sort((a, b) {
       final cmp = a.position.compareTo(b.position);
       return cmp != 0 ? cmp : a.createdAt.compareTo(b.createdAt);
     });
+    return copy;
   }
 
   Future<void> _saveAllToLocal() async {
     await Future.wait([
-      LocalStore.saveAccounts(accounts),
-      LocalStore.saveTransactions(transactions),
-      LocalStore.saveCategories(categories),
-      LocalStore.saveDebts(debts),
+      LocalStore.saveAccounts(_accounts),
+      LocalStore.saveTransactions(_transactions),
+      LocalStore.saveCategories(_categories),
+      LocalStore.saveDebts(_splitsCtrl.debts),
+      LocalStore.saveSplitEntries(_splitsCtrl.splitEntries),
+      LocalStore.saveBudgets(_budgetsCtrl.budgets),
+      LocalStore.saveFriends(_splitsCtrl.friends),
     ]);
   }
 
+  // ── Accounts, Transactions & Categories CRUD ──────────────────────────────
+
   Future<void> updateAccountsOrder(List<Account> reorderedList) async {
     if (user == null) return;
-    // Update in-memory immediately.
-    accounts = List.from(reorderedList);
-    for (int i = 0; i < accounts.length; i++) {
-      final a = accounts[i];
-      accounts[i] = Account(id: a.id, name: a.name, balance: a.balance, createdAt: a.createdAt, position: i);
-      _enqueueDelta('accounts', a.id, 'set', accounts[i].toMap());
+    final updated = <Account>[
+      for (int i = 0; i < reorderedList.length; i++)
+        Account(
+          id: reorderedList[i].id,
+          name: reorderedList[i].name,
+          balance: reorderedList[i].balance,
+          createdAt: reorderedList[i].createdAt,
+          position: i,
+        ),
+    ];
+    _setAccounts(updated);
+    for (final a in updated) {
+      _sync.enqueueDelta('accounts', a.id, 'set', a.toMap());
     }
-    notifyListeners();
-    await LocalStore.upsertAccounts(accounts);
+    _safeNotify();
+    await LocalStore.upsertAccounts(updated);
     _scheduleSyncToCloud();
   }
 
-  // ── Helper: compute account balance delta in-memory ────────────────────
   void _applyTransactionToAccounts(TransactionModel tx, {bool reverse = false}) {
     final sign = reverse ? -1.0 : 1.0;
-    accounts = accounts.map((a) {
-      if (tx.type == 'transfer') {
-        if (a.id == tx.accountId) {
-          return Account(id: a.id, name: a.name, balance: a.balance - sign * tx.amount, createdAt: a.createdAt, position: a.position);
+    _setAccounts(
+      _accounts.map((a) {
+        if (tx.type == 'transfer') {
+          if (a.id == tx.accountId) {
+            return Account(
+              id: a.id,
+              name: a.name,
+              balance: a.balance - sign * tx.amount,
+              createdAt: a.createdAt,
+              position: a.position,
+            );
+          }
+          if (a.id == tx.toAccountId) {
+            return Account(
+              id: a.id,
+              name: a.name,
+              balance: a.balance + sign * tx.amount,
+              createdAt: a.createdAt,
+              position: a.position,
+            );
+          }
+        } else if (a.id == tx.accountId) {
+          final delta =
+              tx.type == 'income' ? sign * tx.amount : -sign * tx.amount;
+          return Account(
+            id: a.id,
+            name: a.name,
+            balance: a.balance + delta,
+            createdAt: a.createdAt,
+            position: a.position,
+          );
         }
-        if (a.id == tx.toAccountId) {
-          return Account(id: a.id, name: a.name, balance: a.balance + sign * tx.amount, createdAt: a.createdAt, position: a.position);
-        }
-      } else if (a.id == tx.accountId) {
-        final delta = tx.type == 'income' ? sign * tx.amount : -sign * tx.amount;
-        return Account(id: a.id, name: a.name, balance: a.balance + delta, createdAt: a.createdAt, position: a.position);
-      }
-      return a;
-    }).toList();
+        return a;
+      }).toList(),
+    );
+  }
+
+  List<Account> _affectedAccountsForTx(
+    TransactionModel tx, {
+    TransactionModel? oldTx,
+  }) {
+    return _accounts
+        .where(
+          (a) =>
+              a.id == tx.accountId ||
+              (tx.type == 'transfer' && a.id == tx.toAccountId) ||
+              (oldTx != null &&
+                  (a.id == oldTx.accountId ||
+                      (oldTx.type == 'transfer' && a.id == oldTx.toAccountId))),
+        )
+        .toList();
   }
 
   Future<void> addTransaction(TransactionModel transaction) async {
     if (user == null) return;
-    // Generate a local ID (Firestore doc ID format).
-    final localId = _db.collection('_').doc().id;
     final tx = TransactionModel(
-      id: localId,
+      id: _db.collection('_').doc().id,
       amount: transaction.amount,
       type: transaction.type,
       categoryId: transaction.categoryId,
@@ -637,355 +809,326 @@ class AppProvider extends ChangeNotifier {
       note: transaction.note,
       date: transaction.date,
     );
-    // Update in-memory.
-    transactions = [tx, ...transactions];
+    _setTransactions([tx, ..._transactions]);
     _applyTransactionToAccounts(tx);
-    notifyListeners();
-    // Persist locally, then sync delta to cloud.
-    final changedAccounts = accounts
-        .where((a) => a.id == tx.accountId || (tx.type == 'transfer' && a.id == tx.toAccountId))
-        .toList();
+    _safeNotify();
+
+    final changedAccounts = _affectedAccountsForTx(tx);
     await Future.wait([
       LocalStore.upsertTransaction(tx),
       if (changedAccounts.isNotEmpty) LocalStore.upsertAccounts(changedAccounts),
     ]);
-    _enqueueDelta('transactions', tx.id, 'set', tx.toMap());
+    _sync.enqueueDelta('transactions', tx.id, 'set', tx.toMap());
     for (final a in changedAccounts) {
-      _enqueueDelta('accounts', a.id, 'set', a.toMap());
+      _sync.enqueueDelta('accounts', a.id, 'set', a.toMap());
     }
     _scheduleSyncToCloud();
   }
 
   Future<void> deleteTransaction(TransactionModel transaction) async {
     if (user == null) return;
-    // Update in-memory.
-    transactions = transactions.where((t) => t.id != transaction.id).toList();
+    _setTransactions(
+      _transactions.where((t) => t.id != transaction.id).toList(),
+    );
     _applyTransactionToAccounts(transaction, reverse: true);
-    notifyListeners();
-    // Persist locally, then sync delta to cloud.
-    final changedAccounts = accounts
-        .where((a) =>
-            a.id == transaction.accountId ||
-            (transaction.type == 'transfer' && a.id == transaction.toAccountId))
-        .toList();
+    _safeNotify();
+
+    final changedAccounts = _affectedAccountsForTx(transaction);
     await Future.wait([
       LocalStore.deleteTransaction(transaction.id),
       if (changedAccounts.isNotEmpty) LocalStore.upsertAccounts(changedAccounts),
     ]);
-    _enqueueDelta('transactions', transaction.id, 'delete', null);
+    _sync.enqueueDelta('transactions', transaction.id, 'delete', null);
     for (final a in changedAccounts) {
-      _enqueueDelta('accounts', a.id, 'set', a.toMap());
+      _sync.enqueueDelta('accounts', a.id, 'set', a.toMap());
     }
     _scheduleSyncToCloud();
   }
 
-  Future<void> updateTransaction(TransactionModel oldTx, TransactionModel newTx) async {
+  Future<void> updateTransaction(
+    TransactionModel oldTx,
+    TransactionModel newTx,
+  ) async {
     if (user == null) return;
-    // Reverse old, apply new in-memory.
     _applyTransactionToAccounts(oldTx, reverse: true);
     _applyTransactionToAccounts(newTx);
-    transactions = transactions.map((t) => t.id == oldTx.id ? newTx : t).toList();
-    notifyListeners();
-    // Persist locally, then sync delta to cloud.
-    final changedAccounts = accounts
-        .where((a) =>
-            a.id == newTx.accountId ||
-            a.id == oldTx.accountId ||
-            (newTx.type == 'transfer' && a.id == newTx.toAccountId) ||
-            (oldTx.type == 'transfer' && a.id == oldTx.toAccountId))
-        .toList();
+    _setTransactions(
+      _transactions.map((t) => t.id == oldTx.id ? newTx : t).toList(),
+    );
+    _safeNotify();
+
+    final changedAccounts = _affectedAccountsForTx(newTx, oldTx: oldTx);
     await Future.wait([
       LocalStore.upsertTransaction(newTx),
       if (changedAccounts.isNotEmpty) LocalStore.upsertAccounts(changedAccounts),
     ]);
-    _enqueueDelta('transactions', newTx.id, 'set', newTx.toMap());
+    _sync.enqueueDelta('transactions', newTx.id, 'set', newTx.toMap());
     for (final a in changedAccounts) {
-      _enqueueDelta('accounts', a.id, 'set', a.toMap());
+      _sync.enqueueDelta('accounts', a.id, 'set', a.toMap());
     }
     _scheduleSyncToCloud();
   }
 
   Future<void> addAccount(String name, double balance) async {
     if (user == null) return;
-    final id = _db.collection('_').doc().id;
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final acc = Account(id: id, name: name, balance: balance, createdAt: now, position: accounts.length);
-    accounts = [...accounts, acc];
-    notifyListeners();
+    final acc = Account(
+      id: _db.collection('_').doc().id,
+      name: name,
+      balance: balance,
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+      position: _accounts.length,
+    );
+    _setAccounts([..._accounts, acc]);
+    _safeNotify();
     await LocalStore.upsertAccount(acc);
-    _enqueueDelta('accounts', acc.id, 'set', acc.toMap());
+    _sync.enqueueDelta('accounts', acc.id, 'set', acc.toMap());
     _scheduleSyncToCloud();
   }
 
   Future<void> updateAccount(String id, String name, double balance) async {
     if (user == null) return;
-    accounts = accounts.map((a) => a.id == id
-        ? Account(id: a.id, name: name, balance: balance, createdAt: a.createdAt, position: a.position)
-        : a).toList();
-    notifyListeners();
-    final acc = accounts.firstWhere((a) => a.id == id);
-    await LocalStore.upsertAccount(acc);
-    _enqueueDelta('accounts', acc.id, 'set', acc.toMap());
+    final idx = _accounts.indexWhere((a) => a.id == id);
+    if (idx == -1) return;
+    final existing = _accounts[idx];
+    final updated = Account(
+      id: existing.id,
+      name: name,
+      balance: balance,
+      createdAt: existing.createdAt,
+      position: existing.position,
+    );
+    _setAccounts(List<Account>.from(_accounts)..[idx] = updated);
+    _safeNotify();
+    await LocalStore.upsertAccount(updated);
+    _sync.enqueueDelta('accounts', updated.id, 'set', updated.toMap());
     _scheduleSyncToCloud();
+  }
+
+  ({int transactions, int splits}) countAccountReferences(String accountId) {
+    int txCount = 0;
+    for (final t in _transactions) {
+      if (t.accountId == accountId || t.toAccountId == accountId) txCount++;
+    }
+    int splitCount = 0;
+    for (final s in _splitsCtrl.splitEntries) {
+      if (s.accountId == accountId) splitCount++;
+    }
+    return (transactions: txCount, splits: splitCount);
   }
 
   Future<void> deleteAccount(String id) async {
     if (user == null) return;
-    accounts = accounts.where((a) => a.id != id).toList();
-    notifyListeners();
+    _setAccounts(_accounts.where((a) => a.id != id).toList());
+    _safeNotify();
     await LocalStore.deleteAccount(id);
-    _enqueueDelta('accounts', id, 'delete', null);
+    _sync.enqueueDelta('accounts', id, 'delete', null);
     _scheduleSyncToCloud();
   }
 
   Future<void> addCategory(String name, String icon, String type) async {
     if (user == null) return;
-    final id = _db.collection('_').doc().id;
-    final cat = CategoryModel(id: id, name: name, icon: icon, type: type);
-    categories = [...categories, cat];
-    notifyListeners();
+    final cat = CategoryModel(
+      id: _db.collection('_').doc().id,
+      name: name,
+      icon: icon,
+      type: type,
+    );
+    _setCategories([..._categories, cat]);
+    _safeNotify();
     await LocalStore.upsertCategory(cat);
-    _enqueueDelta('categories', cat.id, 'set', cat.toMap());
+    _sync.enqueueDelta('categories', cat.id, 'set', cat.toMap());
     _scheduleSyncToCloud();
   }
 
-  Future<void> updateCategory(String id, String name, String icon, String type) async {
+  Future<void> updateCategory(
+    String id,
+    String name,
+    String icon,
+    String type,
+  ) async {
     if (user == null) return;
-    categories = categories.map((c) => c.id == id
-        ? CategoryModel(id: c.id, name: name, icon: icon, type: type)
-        : c).toList();
-    notifyListeners();
-    final cat = categories.firstWhere((c) => c.id == id);
-    await LocalStore.upsertCategory(cat);
-    _enqueueDelta('categories', cat.id, 'set', cat.toMap());
+    final idx = _categories.indexWhere((c) => c.id == id);
+    if (idx == -1) return;
+    final updated = CategoryModel(id: id, name: name, icon: icon, type: type);
+    _setCategories(List<CategoryModel>.from(_categories)..[idx] = updated);
+    _safeNotify();
+    await LocalStore.upsertCategory(updated);
+    _sync.enqueueDelta('categories', updated.id, 'set', updated.toMap());
     _scheduleSyncToCloud();
   }
 
   Future<void> deleteCategory(String id) async {
     if (user == null) return;
-    categories = categories.where((c) => c.id != id).toList();
-    notifyListeners();
-    await LocalStore.deleteCategory(id);
-    _enqueueDelta('categories', id, 'delete', null);
+    _setCategories(_categories.where((c) => c.id != id).toList());
+    final hadLinkedBudget = _budgetsCtrl.removeForDeletedCategory(id);
+    _safeNotify();
+    await Future.wait([
+      LocalStore.deleteCategory(id),
+      if (hadLinkedBudget) LocalStore.deleteBudget(id),
+    ]);
+    _sync.enqueueDelta('categories', id, 'delete', null);
     _scheduleSyncToCloud();
   }
 
-  // ── Lent & Borrowed (IOU) CRUD ───────────────────────────────────────────
+  // ── Monthly Budgets Delegation ────────────────────────────────────────────
+
+  List<BudgetProgress> getBudgetsProgressForMonth(DateTime month) =>
+      _budgetsCtrl.getProgressForMonth(
+        month,
+        transactions: _transactionsView,
+        categories: _categoriesView,
+      );
+
+  BudgetProgress? getOverallBudgetProgress(DateTime month) =>
+      _budgetsCtrl.getOverallProgress(
+        month,
+        transactions: _transactionsView,
+        categories: _categoriesView,
+      );
+
+  Future<void> setBudget(
+    String categoryId,
+    double monthlyLimit, {
+    bool excludeBadDebt = true,
+  }) =>
+      _budgetsCtrl.setBudget(
+        categoryId,
+        monthlyLimit,
+        excludeBadDebt: excludeBadDebt,
+      );
+
+  Future<void> removeBudget(String categoryId) =>
+      _budgetsCtrl.removeBudget(categoryId);
+
+  // ── Lent/Borrowed & 1-on-1 Splits Delegation ──────────────────────────────
 
   Future<void> addDebt({
     required String personName,
     required double amount,
-    required String type, // 'lent' or 'borrowed'
+    required String type,
     String accountId = '',
     String note = '',
     int? dueDate,
     bool adjustAccountBalance = false,
-  }) async {
-    if (user == null) return;
-    final cleanName = personName.trim();
-    if (cleanName.isEmpty || amount <= 0) return;
-
-    final localId = _db.collection('_').doc().id;
-    final debt = DebtModel(
-      id: localId,
-      personName: cleanName,
-      amount: amount,
-      paidAmount: 0.0,
-      type: type == 'borrowed' ? 'borrowed' : 'lent',
-      accountId: adjustAccountBalance ? accountId : '',
-      note: note.trim(),
-      date: DateTime.now().millisecondsSinceEpoch,
-      dueDate: dueDate,
-    );
-
-    debts = [debt, ...debts];
-    _enqueueDelta('debts', debt.id, 'set', debt.toMap());
-
-    Account? updatedAccount;
-    if (adjustAccountBalance && accountId.isNotEmpty) {
-      // Lending reduces your account balance; borrowing increases it.
-      final delta = debt.type == 'lent' ? -amount : amount;
-      accounts = accounts.map((a) {
-        if (a.id == accountId) {
-          final updated = Account(
-            id: a.id,
-            name: a.name,
-            balance: a.balance + delta,
-            createdAt: a.createdAt,
-            position: a.position,
-          );
-          updatedAccount = updated;
-          _enqueueDelta('accounts', updated.id, 'set', updated.toMap());
-          return updated;
-        }
-        return a;
-      }).toList();
-    }
-
-    notifyListeners();
-    await Future.wait([
-      LocalStore.upsertDebt(debt),
-      if (updatedAccount != null) LocalStore.upsertAccount(updatedAccount!),
-    ]);
-    _scheduleSyncToCloud();
-  }
+  }) =>
+      _splitsCtrl.addDebt(
+        personName: personName,
+        amount: amount,
+        type: type,
+        accountId: accountId,
+        note: note,
+        dueDate: dueDate,
+        adjustAccountBalance: adjustAccountBalance,
+      );
 
   Future<void> recordDebtPayment(
     String debtId,
     double paymentAmount, {
     String? accountId,
     bool adjustAccountBalance = false,
-  }) async {
-    if (user == null || paymentAmount <= 0) return;
-    DebtModel? target;
-    for (final d in debts) {
-      if (d.id == debtId) {
-        target = d;
-        break;
-      }
-    }
-    if (target == null || target.isSettled) return;
-
-    final applied = paymentAmount > target.remainingAmount
-        ? target.remainingAmount
-        : paymentAmount;
-    final updated = target.copyWith(paidAmount: target.paidAmount + applied);
-
-    debts = debts.map((d) => d.id == debtId ? updated : d).toList();
-    _enqueueDelta('debts', updated.id, 'set', updated.toMap());
-
-    final targetAccId = (accountId != null && accountId.isNotEmpty)
-        ? accountId
-        : target.accountId;
-    Account? updatedAccount;
-    if (adjustAccountBalance && targetAccId.isNotEmpty) {
-      // Receiving back a 'lent' debt increases balance; repaying a 'borrowed' debt reduces it.
-      final delta = updated.type == 'lent' ? applied : -applied;
-      accounts = accounts.map((a) {
-        if (a.id == targetAccId) {
-          final accUpdated = Account(
-            id: a.id,
-            name: a.name,
-            balance: a.balance + delta,
-            createdAt: a.createdAt,
-            position: a.position,
-          );
-          updatedAccount = accUpdated;
-          _enqueueDelta('accounts', accUpdated.id, 'set', accUpdated.toMap());
-          return accUpdated;
-        }
-        return a;
-      }).toList();
-    }
-
-    notifyListeners();
-    await Future.wait([
-      LocalStore.upsertDebt(updated),
-      if (updatedAccount != null) LocalStore.upsertAccount(updatedAccount!),
-    ]);
-    _scheduleSyncToCloud();
-  }
-
-  Future<void> deleteDebt(String debtId) async {
-    if (user == null) return;
-    debts = debts.where((d) => d.id != debtId).toList();
-    _enqueueDelta('debts', debtId, 'delete', null);
-    notifyListeners();
-    await LocalStore.deleteDebt(debtId);
-    _scheduleSyncToCloud();
-  }
-
-  /// Marks the remaining unpaid portion of a 'lent' debt as settled ([Bad Debt])
-  /// and logs an Expense transaction for that remaining amount without
-  /// re-deducting account balances (which were already deducted at lend time if
-  /// Update account balance was enabled).
-  Future<void> writeOffBadDebt(String debtId) async {
-    if (user == null) return;
-    DebtModel? target;
-    for (final d in debts) {
-      if (d.id == debtId) {
-        target = d;
-        break;
-      }
-    }
-    if (target == null || target.isSettled || target.type != 'lent') return;
-
-    final writeOffAmount = target.remainingAmount;
-    if (writeOffAmount <= 0) return;
-
-    CategoryModel? badDebtCategory;
-    for (final c in categories) {
-      final normalized = c.name.trim().toLowerCase();
-      if (c.type == 'expense' &&
-          (normalized == 'bad debt' || normalized == 'bad debts')) {
-        badDebtCategory = c;
-        break;
-      }
-    }
-
-    bool createdCategory = false;
-    if (badDebtCategory == null) {
-      final catId = _db.collection('_').doc().id;
-      badDebtCategory = CategoryModel(
-        id: catId,
-        name: 'Bad Debt',
-        icon: '💸',
-        type: 'expense',
+  }) =>
+      _splitsCtrl.recordDebtPayment(
+        debtId,
+        paymentAmount,
+        accountId: accountId,
+        adjustAccountBalance: adjustAccountBalance,
       );
-      categories = [...categories, badDebtCategory];
-      createdCategory = true;
-      _enqueueDelta('categories', badDebtCategory.id, 'set', badDebtCategory.toMap());
-    }
 
-    final updatedNote = target.note.isEmpty
-        ? '[Bad Debt]'
-        : '${target.note} • [Bad Debt]';
-    final updatedDebt = target.copyWith(
-      paidAmount: target.amount,
-      note: updatedNote,
-    );
-    debts = debts.map((d) => d.id == debtId ? updatedDebt : d).toList();
-    _enqueueDelta('debts', updatedDebt.id, 'set', updatedDebt.toMap());
+  Future<void> deleteDebt(String debtId) => _splitsCtrl.deleteDebt(debtId);
 
-    final txId = _db.collection('_').doc().id;
-    final txAccountId = target.accountId.isNotEmpty
-        ? target.accountId
-        : (accounts.isNotEmpty ? accounts.first.id : '');
-    final badDebtTx = TransactionModel(
-      id: txId,
-      amount: writeOffAmount,
-      type: 'expense',
-      categoryId: badDebtCategory.id,
-      accountId: txAccountId,
-      note: 'Bad Debt - ${target.personName}${target.note.isNotEmpty ? ' (${target.note})' : ''}',
-      date: DateTime.now().millisecondsSinceEpoch,
-    );
-    transactions = [badDebtTx, ...transactions];
-    _enqueueDelta('transactions', badDebtTx.id, 'set', badDebtTx.toMap());
+  Future<void> writeOffBadDebt(String debtId) =>
+      _splitsCtrl.writeOffBadDebt(debtId);
 
-    notifyListeners();
-    await Future.wait([
-      if (createdCategory) LocalStore.upsertCategory(badDebtCategory),
-      LocalStore.upsertDebt(updatedDebt),
-      LocalStore.upsertTransaction(badDebtTx),
-    ]);
-    _scheduleSyncToCloud();
-  }
+  Future<void> addSplitExpense({
+    required String friendName,
+    required String paidBy,
+    required double totalAmount,
+    required double myShare,
+    required double friendShare,
+    required String splitMethod,
+    String categoryId = '',
+    String accountId = '',
+    String note = '',
+    required int date,
+    int? dueDate,
+    bool updateAccountBalance = true,
+    bool logPersonalShareAsExpense = true,
+  }) =>
+      _splitsCtrl.addSplitExpense(
+        friendName: friendName,
+        paidBy: paidBy,
+        totalAmount: totalAmount,
+        myShare: myShare,
+        friendShare: friendShare,
+        splitMethod: splitMethod,
+        categoryId: categoryId,
+        accountId: accountId,
+        note: note,
+        date: date,
+        dueDate: dueDate,
+        updateAccountBalance: updateAccountBalance,
+        logPersonalShareAsExpense: logPersonalShareAsExpense,
+      );
+
+  Future<void> settleUpWithFriend({
+    required String friendName,
+    required double amount,
+    required String paidBy,
+    String accountId = '',
+    String note = '',
+    bool updateAccountBalance = true,
+  }) =>
+      _splitsCtrl.settleUpWithFriend(
+        friendName: friendName,
+        amount: amount,
+        paidBy: paidBy,
+        accountId: accountId,
+        note: note,
+        updateAccountBalance: updateAccountBalance,
+      );
+
+  Future<void> writeOffSplitBadDebt({
+    required String friendName,
+    required double amount,
+    String accountId = '',
+    String note = '',
+  }) =>
+      _splitsCtrl.writeOffSplitBadDebt(
+        friendName: friendName,
+        amount: amount,
+        accountId: accountId,
+        note: note,
+      );
+
+  Future<void> deleteSplitEntry(
+    String entryId, {
+    bool reverseAccountBalance = true,
+    bool deleteLinkedTransaction = true,
+  }) =>
+      _splitsCtrl.deleteSplitEntry(
+        entryId,
+        reverseAccountBalance: reverseAccountBalance,
+        deleteLinkedTransaction: deleteLinkedTransaction,
+      );
+
+  Future<void> deleteFriendAndSplits(String friendKey) =>
+      _splitsCtrl.deleteFriendAndSplits(friendKey);
+
+  // ── Authentication & Account Lifecycle ────────────────────────────────────
 
   Future<void> signInWithGoogle() async {
     try {
       final GoogleSignInAccount? googleUser = await GoogleSignIn().signIn();
       if (googleUser == null) return;
-
-      final GoogleSignInAuthentication googleAuth = await googleUser.authentication;
+      final GoogleSignInAuthentication googleAuth =
+          await googleUser.authentication;
       final OAuthCredential credential = GoogleAuthProvider.credential(
         accessToken: googleAuth.accessToken,
         idToken: googleAuth.idToken,
       );
-
       await _auth.signInWithCredential(credential);
     } catch (e) {
-      debugPrint("Google Sign-In Error: $e");
+      AppLogger.log('AppProvider', 'Google Sign-In Error', error: e);
       rethrow;
     }
   }
@@ -994,469 +1137,116 @@ class AppProvider extends ChangeNotifier {
     try {
       await _auth.signInWithEmailAndPassword(email: email, password: password);
     } catch (e) {
-      debugPrint("Email Sign-In Error: $e");
+      AppLogger.log('AppProvider', 'Email Sign-In Error', error: e);
       rethrow;
     }
   }
 
   Future<void> signUpWithEmailAndPassword(String email, String password) async {
     try {
-      await _auth.createUserWithEmailAndPassword(email: email, password: password);
+      await _auth.createUserWithEmailAndPassword(
+        email: email,
+        password: password,
+      );
     } catch (e) {
-      debugPrint("Email Sign-Up Error: $e");
+      AppLogger.log('AppProvider', 'Email Sign-Up Error', error: e);
       rethrow;
     }
   }
 
-
-
-  Future<void> exportTransactionsCSV({DateTime? startDate, DateTime? endDate}) async {
-    if (user == null) return;
-    
-    List<List<dynamic>> rows = [];
-    rows.add(['TIME', 'TYPE', 'AMOUNT', 'CATEGORY', 'ACCOUNT', 'TO ACCOUNT', 'NOTES']);
-    
-    final DateFormat formatter = DateFormat('MMM dd, yyyy');
-    
-    final filteredTransactions = transactions.where((tx) {
-      if (startDate == null && endDate == null) return true;
-      final date = DateTime.fromMillisecondsSinceEpoch(tx.date);
-      // We set the end date to the end of the selected day to include all transactions on that day
-      final endOfDay = endDate != null ? DateTime(endDate.year, endDate.month, endDate.day, 23, 59, 59, 999) : null;
-      if (startDate != null && date.isBefore(startDate)) return false;
-      if (endOfDay != null && date.isAfter(endOfDay)) return false;
-      return true;
-    }).toList();
-
-    int count = 0;
-    final Map<String, CategoryModel> categoryMap = { for (var c in categories) c.id : c };
-    final Map<String, Account> accountMap = { for (var a in accounts) a.id : a };
-
-    for (var tx in filteredTransactions) {
-      if (++count % 50 == 0) await Future.delayed(const Duration(milliseconds: 1));
-      String catName = (categoryMap[tx.categoryId] ?? CategoryModel(id: '', name: 'Unknown', icon: '', type: tx.type)).name;
-      String accName = (accountMap[tx.accountId] ?? Account(id: '', name: 'Unknown', balance: 0, createdAt: 0)).name;
-      
-      String toAccName = '';
-      if (tx.type == 'transfer' && tx.toAccountId.isNotEmpty) {
-        toAccName = accountMap[tx.toAccountId]?.name ?? '';
-      }
-      
-      String typeLabel = tx.type == 'income' ? '(+) Income' : (tx.type == 'transfer' ? '(~) Transfer' : '(-) Expense');
-      
-      rows.add([
-        formatter.format(DateTime.fromMillisecondsSinceEpoch(tx.date)),
-        typeLabel,
-        tx.amount,
-        catName,
-        accName,
-        toAccName,
-        tx.note
-      ]);
-    }
-    
-    String csv = Csv().encode(rows);
-    
-    final directory = await getApplicationDocumentsDirectory();
-    final path = "${directory.path}/transactions.csv";
-    final file = dart_io.File(path);
-    await file.writeAsString(csv);
-    
-    await SharePlus.instance.share(ShareParams(files: [XFile(path)], text: 'My Transactions'));
+  Future<void> exportTransactionsCSV({DateTime? startDate, DateTime? endDate}) {
+    if (user == null) return Future.value();
+    return CsvService.exportTransactionsCsv(
+      transactions: _transactions,
+      categories: _categories,
+      accounts: _accounts,
+      startDate: startDate,
+      endDate: endDate,
+    );
   }
 
   Future<int> importTransactionsCSV({
     Future<bool?> Function()? onStartImport,
     void Function(int current, int total)? onProgress,
   }) async {
-    if (user == null) return 0;
-    
-    FilePickerResult? result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['csv'],
+    final uid = user?.uid;
+    if (uid == null) return 0;
+
+    final outcome = await CsvService.importTransactionsCsv(
+      db: _db,
+      uid: uid,
+      existingAccounts: _accounts,
+      existingCategories: _categories,
+      onStartImport: onStartImport,
+      onProgress: onProgress,
+      onClearedForOverwrite: () {
+        _setTransactions(const []);
+        _setAccounts(const []);
+        _setCategories(const []);
+        _safeNotify();
+      },
     );
-    
-    if (result != null && result.files.single.path != null) {
-      bool overwrite = false;
-      if (onStartImport != null) {
-        final res = await onStartImport();
-        if (res == null) return -1; // cancelled
-        overwrite = res;
-      }
-      
-      final file = dart_io.File(result.files.single.path!);
-      
-      // Read bytes and decode
-      final bytes = await file.readAsBytes();
-      
-      final rows = await compute(_parseCsvInBackground, bytes);
-      
-      if (rows.isEmpty) throw Exception("The selected CSV file is empty.");
-      
-      // Dynamically identify header row and data start index
-      int headerIndex = -1;
-      int dataStartIndex = 0;
-      
-      for (int i = 0; i < rows.length; i++) {
-        final row = rows[i];
-        if (row.length >= 3) {
-          final rowStr = row.join().toUpperCase();
-          if (rowStr.contains('TIME') || rowStr.contains('TYPE') || rowStr.contains('AMOUNT') || rowStr.contains('CATEGORY')) {
-            headerIndex = i;
-            dataStartIndex = i + 1;
-            break;
-          } else {
-            dataStartIndex = i;
-            break;
-          }
-        }
-      }
-      
-      // Map headers to column indices
-      int timeIdx = -1;
-      int typeIdx = -1;
-      int amountIdx = -1;
-      int catIdx = -1;
-      int accIdx = -1;
-      int toAccIdx = -1;
-      int notesIdx = -1;
-      
-      if (headerIndex != -1) {
-        final headerRow = rows[headerIndex].map((e) => e.toString().trim().toUpperCase()).toList();
-        for (int i = 0; i < headerRow.length; i++) {
-          final col = headerRow[i];
-          if (col == 'TIME' || col == 'DATE' || col == 'WHEN') {
-            timeIdx = i;
-          } else if (col == 'TYPE' || col == 'TRANSACTION TYPE') {
-            typeIdx = i;
-          } else if (col == 'AMOUNT' || col == 'VALUE' || col == 'COST') {
-            amountIdx = i;
-          } else if (col == 'CATEGORY' || col == 'TAG') {
-            catIdx = i;
-          } else if (col == 'ACCOUNT' || col == 'SOURCE' || col == 'WALLET') {
-            accIdx = i;
-          } else if (col == 'TO ACCOUNT' || col == 'DESTINATION') {
-            toAccIdx = i;
-          } else if (col == 'NOTES' || col == 'NOTE' || col == 'MEMO' || col == 'DESCRIPTION' || col == 'COMMENT') {
-            notesIdx = i;
-          }
-        }
-      }
-      
-      // Default fallbacks if indices were not mapped
-      if (timeIdx == -1) timeIdx = 0;
-      if (typeIdx == -1) typeIdx = 1;
-      if (amountIdx == -1) amountIdx = 2;
-      if (catIdx == -1) catIdx = 3;
-      if (accIdx == -1) accIdx = 4;
-      if (toAccIdx == -1 && rows.isNotEmpty && rows.first.length > 5 && rows.first[5].toString().toUpperCase() == 'TO ACCOUNT') {
-        toAccIdx = 5;
-      }
-      if (notesIdx == -1) notesIdx = toAccIdx != -1 ? 6 : 5;
 
-      final accountsRef = _db.collection('users').doc(user!.uid).collection('accounts');
-      final categoriesRef = _db.collection('users').doc(user!.uid).collection('categories');
-
-      if (overwrite) {
-        final transRef = _db.collection('users').doc(user!.uid).collection('transactions');
-        WriteBatch delBatch = _db.batch();
-        int delCount = 0;
-        
-        Future<void> addToDelBatch(List<QueryDocumentSnapshot> docs) async {
-           for (var doc in docs) {
-              delBatch.delete(doc.reference);
-              delCount++;
-              if (delCount >= 400) {
-                 await delBatch.commit();
-                 delBatch = _db.batch();
-                 delCount = 0;
-              }
-           }
-        }
-        
-        await addToDelBatch((await transRef.get()).docs);
-        await addToDelBatch((await accountsRef.get()).docs);
-        await addToDelBatch((await categoriesRef.get()).docs);
-        if (delCount > 0) await delBatch.commit();
-        
-        transactions.clear();
-        accounts.clear();
-        categories.clear();
-        notifyListeners();
-        
-
-      }
-      
-      int importedCount = 0;
-      final totalToImport = rows.length - dataStartIndex;
-      if (onProgress != null) {
-        onProgress(0, totalToImport);
-      }
-
-      WriteBatch currentBatch = _db.batch();
-      int operationCount = 0;
-      Map<String, double> accountBalanceUpdates = {};
-      final transColRef = _db.collection('users').doc(user!.uid).collection('transactions');
-
-      final Map<String, Account> accountNameMap = {
-        for (final a in accounts) a.name.toLowerCase(): a,
-      };
-      final Map<String, CategoryModel> categoryNameMap = {
-        for (final c in categories) c.name.toLowerCase(): c,
-      };
-
-      for (int i = dataStartIndex; i < rows.length; i++) {
-        var row = rows[i];
-        if (row.length < 3) {
-          if (onProgress != null) {
-            onProgress(importedCount, totalToImport);
-          }
-          continue;
-        }
-        
-        // Ensure required indices are within bounds
-        final maxReqIdx = [timeIdx, typeIdx, amountIdx].reduce((a, b) => a > b ? a : b);
-        if (row.length <= maxReqIdx) {
-          if (onProgress != null) {
-            onProgress(importedCount, totalToImport);
-          }
-          continue;
-        }
-        
-        String timeStr = row[timeIdx].toString().trim();
-        String typeStr = row[typeIdx].toString().trim();
-        final parsed = double.tryParse(row[amountIdx].toString().replaceAll(RegExp(r'[^0-9.]'), ''));
-        if (parsed == null || parsed <= 0) continue;
-        final double amount = parsed;
-        
-        String categoryName = (catIdx != -1 && row.length > catIdx && row[catIdx].toString().trim().isNotEmpty) ? row[catIdx].toString().trim() : 'Uncategorized';
-        String accRaw = (accIdx != -1 && row.length > accIdx) ? row[accIdx].toString().trim() : '';
-        String accountName = accRaw.isNotEmpty ? accRaw : 'Bank';
-        String notes = (notesIdx != -1 && row.length > notesIdx) ? row[notesIdx].toString().trim() : '';
-        
-        DateTime dt;
-        try {
-          final formats = [
-            'MMM dd, yyyy',
-            'MMM dd, yy',
-            'MM/dd/yyyy',
-            'dd/MM/yyyy',
-            'yyyy-MM-dd',
-            'dd-MMM-yyyy',
-            'dd MMM yyyy',
-          ];
-          DateTime? parsedDate;
-          for (var format in formats) {
-            try {
-              parsedDate = DateFormat(format).parse(timeStr);
-              if (parsedDate.year < 100) {
-                parsedDate = DateTime(
-                  parsedDate.year + 2000,
-                  parsedDate.month,
-                  parsedDate.day,
-                  parsedDate.hour,
-                  parsedDate.minute,
-                );
-              }
-              break;
-            } catch (_) {}
-          }
-          dt = parsedDate ?? DateTime.now();
-        } catch (_) {
-          dt = DateTime.now();
-        }
-        
-        String type;
-        if (typeStr.toLowerCase().contains('transfer')) {
-          type = 'transfer';
-        } else if (typeStr.toLowerCase().contains('income')) {
-          type = 'income';
-        } else {
-          type = 'expense';
-        }
-        
-        String toAccountName = '';
-        if (type == 'transfer') {
-          if (toAccIdx != -1 && row.length > toAccIdx) {
-            toAccountName = row[toAccIdx].toString().trim();
-          }
-          if (toAccountName.isEmpty && accountName.contains('->')) {
-            final parts = accountName.split('->');
-            accountName = parts[0].trim();
-            if (parts.length > 1) {
-              toAccountName = parts[1].trim();
-            }
-          }
-        }
-        
-        // Find or create source account
-        final accKey = accountName.toLowerCase();
-        Account? acc = accountNameMap[accKey];
-        String accId;
-        if (acc == null) {
-          final doc = accountsRef.doc();
-          accId = doc.id;
-          acc = Account(id: accId, name: accountName, balance: 0, createdAt: DateTime.now().millisecondsSinceEpoch);
-          accounts.add(acc);
-          accountNameMap[accKey] = acc;
-          currentBatch.set(doc, acc.toMap());
-          operationCount++;
-        } else {
-          accId = acc.id;
-        }
-
-        // Handle target account for transfers
-        String toAccId = '';
-        if (type == 'transfer' && toAccountName.isNotEmpty) {
-          final toAccKey = toAccountName.toLowerCase();
-          Account? toAcc = accountNameMap[toAccKey];
-          if (toAcc == null) {
-            final doc = accountsRef.doc();
-            toAccId = doc.id;
-            toAcc = Account(id: toAccId, name: toAccountName, balance: 0, createdAt: DateTime.now().millisecondsSinceEpoch);
-            accounts.add(toAcc);
-            accountNameMap[toAccKey] = toAcc;
-            currentBatch.set(doc, toAcc.toMap());
-            operationCount++;
-          } else {
-            toAccId = toAcc.id;
-          }
-        }
-
-        // Find or create category
-        final catKey = categoryName.toLowerCase();
-        CategoryModel? cat = categoryNameMap[catKey];
-        String catId;
-        if (cat == null) {
-          final icon = _getIconForCategory(categoryName);
-          final doc = categoriesRef.doc();
-          catId = doc.id;
-          cat = CategoryModel(id: catId, name: categoryName, icon: icon, type: type);
-          categories.add(cat);
-          categoryNameMap[catKey] = cat;
-          currentBatch.set(doc, cat.toMap());
-          operationCount++;
-        } else {
-          catId = cat.id;
-        }
-        
-        // Add transaction to batch
-        final txDoc = transColRef.doc();
-        final newTx = TransactionModel(
-          id: txDoc.id,
-          amount: amount,
-          type: type,
-          categoryId: catId,
-          accountId: accId,
-          toAccountId: toAccId,
-          note: notes,
-          date: dt.millisecondsSinceEpoch,
-        );
-        
-        currentBatch.set(txDoc, newTx.toMap());
-        operationCount++;
-        
-        // Accumulate balance changes locally
-        double currentBalance = accountBalanceUpdates[accId] ?? acc.balance;
-        if (type == 'income') {
-          currentBalance += amount;
-        } else if (type == 'expense') {
-          currentBalance -= amount;
-        } else if (type == 'transfer') {
-          currentBalance -= amount; // Deduct from source
-          if (toAccId.isNotEmpty) {
-             Account? toAcc = accounts.cast<Account?>().firstWhere((a) => a?.id == toAccId, orElse: () => null);
-             if (toAcc != null) {
-               double toBalance = accountBalanceUpdates[toAccId] ?? toAcc.balance;
-               toBalance += amount; // Add to target
-               accountBalanceUpdates[toAccId] = toBalance;
-             }
-          }
-        }
-        accountBalanceUpdates[accId] = currentBalance;
-        
-        if (operationCount >= 400) {
-          await currentBatch.commit();
-          currentBatch = _db.batch();
-          operationCount = 0;
-        }
-
-        importedCount++;
-        if (onProgress != null) {
-          onProgress(importedCount, totalToImport);
-        }
-      }
-      
-      // Update the accumulated balances to the batch
-      for (var entry in accountBalanceUpdates.entries) {
-        currentBatch.update(accountsRef.doc(entry.key), {'balance': entry.value});
-        
-        operationCount++;
-        if (operationCount >= 400) {
-          await currentBatch.commit();
-          currentBatch = _db.batch();
-          operationCount = 0;
-        }
-      }
-      
-      if (operationCount > 0) {
-        await currentBatch.commit();
-      }
-      
-      if (importedCount == 0) {
-        throw Exception("Format is incorrect. No valid transactions found in the CSV file. Make sure it contains Time, Type, Amount, Category, Account, and Notes.");
-      }
-      
-      return importedCount;
+    if (outcome.importedCount > 0) {
+      _setAccounts(_sortedAccounts(outcome.updatedAccounts));
+      _setCategories(outcome.updatedCategories);
+      final nextTx = outcome.overwrite
+          ? outcome.importedTransactions
+          : ([...outcome.importedTransactions, ..._transactions]
+            ..sort((a, b) => b.date.compareTo(a.date)));
+      _setTransactions(nextTx);
+      _safeNotify();
+      await Future.wait([
+        LocalStore.saveAccounts(_accounts),
+        LocalStore.saveCategories(_categories),
+        LocalStore.saveTransactions(_transactions),
+      ]);
     }
-    return -1;
+    return outcome.importedCount;
   }
 
-
   Future<void> clearAllData() async {
-    if (user == null) return;
-    
+    final uid = user?.uid;
+    if (uid == null) return;
+
     loading = true;
-    notifyListeners();
+    _safeNotify();
 
     try {
-      final accountsRef = _db.collection('users').doc(user!.uid).collection('accounts');
-      final transRef = _db.collection('users').doc(user!.uid).collection('transactions');
-      final categoriesRef = _db.collection('users').doc(user!.uid).collection('categories');
-      final debtsRef = _db.collection('users').doc(user!.uid).collection('debts');
+      final userRef = _db.collection('users').doc(uid);
+      final collections = [
+        'accounts',
+        'transactions',
+        'categories',
+        'debts',
+        'split_entries',
+        'budgets',
+        'friends',
+      ];
 
       WriteBatch delBatch = _db.batch();
       int delCount = 0;
-      
-      Future<void> addToDelBatch(List<QueryDocumentSnapshot> docs) async {
-         for (var doc in docs) {
-            delBatch.delete(doc.reference);
-            delCount++;
-            if (delCount >= 400) {
-               await delBatch.commit();
-               delBatch = _db.batch();
-               delCount = 0;
-            }
-         }
-      }
 
-      await addToDelBatch((await accountsRef.get()).docs);
-      await addToDelBatch((await transRef.get()).docs);
-      await addToDelBatch((await categoriesRef.get()).docs);
-      await addToDelBatch((await debtsRef.get()).docs);
+      for (final col in collections) {
+        final snap = await userRef.collection(col).get();
+        for (final doc in snap.docs) {
+          delBatch.delete(doc.reference);
+          if (++delCount >= 400) {
+            await delBatch.commit();
+            delBatch = _db.batch();
+            delCount = 0;
+          }
+        }
+      }
       if (delCount > 0) await delBatch.commit();
 
-      // Clear local storage as well
       await LocalStore.clearAll();
-      accounts = [];
-      transactions = [];
-      categories = [];
-      debts = [];
+      _clearLedgerInMemory();
     } catch (e) {
-      debugPrint("Error clearing data: $e");
+      AppLogger.log('AppProvider', 'Error clearing data', error: e);
     } finally {
       loading = false;
-      notifyListeners();
+      _safeNotify();
     }
   }
 
@@ -1464,157 +1254,151 @@ class AppProvider extends ChangeNotifier {
     final previousUid = user?.uid;
     try {
       loading = true;
-      notifyListeners();
-      // Cancel any pending debounce and force an immediate sync before logging out.
-      _syncDebounce?.cancel();
-      _syncDebounce = null;
-      if (user != null) {
+      _safeNotify();
+      _sync.cancelDebounce();
+      if (previousUid != null) {
         try {
-          await _pushToFirestore();
-          debugPrint('[AppProvider] Pre-logout sync completed.');
+          await _pushSnapshotForUid(previousUid);
+          AppLogger.log('AppProvider', 'Pre-logout sync completed.');
         } catch (e) {
-          debugPrint('[AppProvider] Pre-logout sync failed (continuing logout): $e');
+          AppLogger.log(
+            'AppProvider',
+            'Pre-logout sync failed (continuing logout)',
+            error: e,
+          );
         }
       }
     } finally {
       loading = false;
-      debts = [];
+      _clearLedgerInMemory();
       if (previousUid != null) {
         try {
           final prefs = await SharedPreferences.getInstance();
           await prefs.remove('has_seen_feature_tour_$previousUid');
         } catch (_) {}
       }
-      // Clear local cache so the next user starts fresh.
       await LocalStore.clearAll();
       try {
         await GoogleSignIn().signOut();
       } catch (e) {
-        debugPrint('Google Sign-Out Error: $e');
+        AppLogger.log('AppProvider', 'Google Sign-Out Error', error: e);
       }
       await _auth.signOut();
     }
   }
-  
-  String _getIconForCategory(String name) {
-    final lower = name.toLowerCase();
-    if (lower.contains('food') || lower.contains('dining') || lower.contains('restaurant')) return '🍔';
-    if (lower.contains('transport') || lower.contains('bus') || lower.contains('car') || lower.contains('taxi')) return '🚌';
-    if (lower.contains('subscript') || lower.contains('netflix')) return '🔄';
-    if (lower.contains('print') || lower.contains('office') || lower.contains('stationery')) return '🖨️';
-    if (lower.contains('reward') || lower.contains('bonus') || lower.contains('grant')) return '🎁';
-    if (lower.contains('tally') || lower.contains('tax') || lower.contains('accounting')) return '📊';
-    if (lower.contains('lend') || lower.contains('loan') || lower.contains('borrow')) return '🤝';
-    if (lower.contains('salary') || lower.contains('pay') || lower.contains('wage')) return '💰';
-    if (lower.contains('rent') || lower.contains('house') || lower.contains('mortgage')) return '🏠';
-    if (lower.contains('grocer')) return '🛒';
-    if (lower.contains('entertain') || lower.contains('movie') || lower.contains('game')) return '🎮';
-    if (lower.contains('health') || lower.contains('medic') || lower.contains('doctor')) return '⚕️';
-    if (lower.contains('shop') || lower.contains('cloth')) return '🛍️';
-    if (lower.contains('utilit') || lower.contains('bill') || lower.contains('electric') || lower.contains('water')) return '⚡';
-    if (lower.contains('travel') || lower.contains('flight') || lower.contains('hotel')) return '✈️';
-    if (lower.contains('education') || lower.contains('school') || lower.contains('book')) return '📚';
-    if (lower.contains('gift') || lower.contains('donation')) return '🎀';
-    if (lower.contains('gym') || lower.contains('fitness') || lower.contains('sport')) return '🏋️';
-    if (lower.contains('pet')) return '🐾';
-    if (lower.contains('beauty') || lower.contains('salon') || lower.contains('hair')) return '💇';
-    
-    return '📦'; // Default icon
-  }
+
+  // ── Profile Photo & Name ──────────────────────────────────────────────────
 
   Future<void> _restorePhotoFromFirestore(String uid) async {
     try {
-      final doc = await _db.collection('users').doc(uid).get();
-      if (user == null) return;
-      final data = doc.data();
-      if (data == null || !data.containsKey('photoBase64')) return;
-      final base64Str = data['photoBase64'] as String;
-      
+      final doc = await _db
+          .collection('users')
+          .doc(uid)
+          .get()
+          .timeout(const Duration(seconds: 12));
+      final current = user;
+      if (current == null || current.uid != uid) return;
+      final rawPhoto = doc.data()?['photoBase64'];
+      if (rawPhoto is! String || rawPhoto.isEmpty) return;
+
       Uint8List bytes;
       try {
-        bytes = base64Decode(base64Str);
+        bytes = base64Decode(rawPhoto);
       } on FormatException {
-        debugPrint('Profile photo data corrupted in Firestore — skipping restore.');
+        AppLogger.log(
+          'AppProvider',
+          'Profile photo data corrupted in Firestore — skipping restore.',
+        );
         return;
       }
-      
+
       final dir = await getApplicationDocumentsDirectory();
       final filePath = '${dir.path}/profile_photo_$uid.jpg';
       await dart_io.File(filePath).writeAsBytes(bytes);
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('profile_photo_$uid', filePath);
-      user = AppUser(uid: uid, email: user?.email ?? '', photoPath: filePath, name: user?.name);
-      notifyListeners();
+      final latest = user;
+      if (latest == null || latest.uid != uid) return;
+      user = AppUser(
+        uid: uid,
+        email: latest.email,
+        photoPath: filePath,
+        name: latest.name,
+        username: latest.username,
+      );
+      _safeNotify();
     } catch (e) {
-      debugPrint('Error restoring photo from Firestore: $e');
+      AppLogger.log(
+        'AppProvider',
+        'Error restoring photo from Firestore',
+        error: e,
+      );
     }
   }
 
   Future<void> pickProfilePhoto() async {
-    if (user == null) return;
+    final active = user;
+    if (active == null) return;
+    final uid = active.uid;
     try {
       final picker = ImagePicker();
       final pickedFile = await picker.pickImage(
         source: ImageSource.gallery,
-        imageQuality: 70, // compress to reduce Firestore payload
+        imageQuality: 70,
         maxWidth: 512,
         maxHeight: 512,
       );
       if (pickedFile != null) {
-        // Copy to permanent app documents directory
         final dir = await getApplicationDocumentsDirectory();
-        final destPath = '${dir.path}/profile_photo_${user!.uid}.jpg';
+        final destPath = '${dir.path}/profile_photo_$uid.jpg';
         final destFile = await dart_io.File(pickedFile.path).copy(destPath);
 
-        // Save path locally
         final prefs = await SharedPreferences.getInstance();
-        await prefs.setString('profile_photo_${user!.uid}', destFile.path);
+        await prefs.setString('profile_photo_$uid', destFile.path);
 
-        // Upload base64-encoded image to Firestore
         final bytes = await destFile.readAsBytes();
         final base64Str = base64Encode(bytes);
-        await _db.collection('users').doc(user!.uid).set(
-          {'photoBase64': base64Str},
-          SetOptions(merge: true),
-        );
+        await _db
+            .collection('users')
+            .doc(uid)
+            .set({'photoBase64': base64Str}, SetOptions(merge: true));
 
-        user = AppUser(uid: user!.uid, email: user!.email, photoPath: destFile.path, name: user!.name);
-        notifyListeners();
+        final latest = user;
+        if (latest == null || latest.uid != uid) return;
+        user = AppUser(
+          uid: uid,
+          email: latest.email,
+          photoPath: destFile.path,
+          name: latest.name,
+          username: latest.username,
+        );
+        _safeNotify();
       }
     } catch (e) {
-      debugPrint('Error picking profile photo: $e');
+      AppLogger.log('AppProvider', 'Error picking profile photo', error: e);
     }
   }
 
   Future<void> updateUserName(String newName) async {
-    if (user == null) return;
+    final active = user;
+    if (active == null) return;
+    final uid = active.uid;
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('profile_name_${user!.uid}', newName);
-      user = AppUser(uid: user!.uid, email: user!.email, photoPath: user!.photoPath, name: newName);
-      notifyListeners();
+      await prefs.setString('profile_name_$uid', newName);
+      final latest = user;
+      if (latest == null || latest.uid != uid) return;
+      user = AppUser(
+        uid: uid,
+        email: latest.email,
+        photoPath: latest.photoPath,
+        name: newName,
+        username: latest.username,
+      );
+      _safeNotify();
+      unawaited(_publishPublicProfile());
     } catch (e) {
-      debugPrint("Error updating username: $e");
+      AppLogger.log('AppProvider', 'Error updating username', error: e);
     }
   }
-}
-
-List<List<dynamic>> _parseCsvInBackground(List<int> bytes) {
-  String csvString;
-  try {
-    csvString = utf8.decode(bytes);
-  } catch (e) {
-    csvString = latin1.decode(bytes);
-  }
-  
-  csvString = CsvParser.cleanCsvString(csvString);
-  final delimiter = CsvParser.detectCsvDelimiter(csvString);
-  
-  final lines = csvString.split(RegExp(r'\r\n|\r|\n'));
-  final List<List<dynamic>> rows = [];
-  for (var line in lines) {
-    if (line.trim().isEmpty) continue;
-    rows.add(CsvParser.parseCsvLine(line, delimiter));
-  }
-  return rows;
 }

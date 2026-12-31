@@ -6,21 +6,23 @@ import '../base/micro_animations.dart';
 class CustomTabBar extends StatelessWidget {
   final int currentIndex;
   final ValueChanged<int> onTap;
+  final int unsettledSplitsCount;
 
   const CustomTabBar({
     super.key,
     required this.currentIndex,
     required this.onTap,
+    this.unsettledSplitsCount = 0,
   });
 
   @override
   Widget build(BuildContext context) {
     final screenWidth = MediaQuery.sizeOf(context).width;
-    final barWidth = screenWidth * 0.92;
+    final barWidth = screenWidth * 0.94;
     const paddingHorizontal = 6.0;
     final bottomPadding = MediaQuery.paddingOf(context).bottom;
-    final clampedIndex = currentIndex.clamp(0, 3);
-    final pillAlignX = -1.0 + (2.0 * clampedIndex / 3.0);
+    final clampedIndex = currentIndex.clamp(0, 4);
+    final pillAlignX = -1.0 + (2.0 * clampedIndex / 4.0);
 
     return Positioned(
       bottom: bottomPadding > 0 ? bottomPadding + 10 : 48,
@@ -39,11 +41,11 @@ class CustomTabBar extends StatelessWidget {
                 child: Padding(
                   padding: const EdgeInsets.all(paddingHorizontal),
                   child: AnimatedAlign(
-                    duration: const Duration(milliseconds: 380),
+                    duration: const Duration(milliseconds: 300),
                     curve: Curves.easeOutCubic,
                     alignment: Alignment(pillAlignX, 0),
                     child: FractionallySizedBox(
-                      widthFactor: 0.25,
+                      widthFactor: 0.20,
                       heightFactor: 1.0,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
@@ -65,10 +67,16 @@ class CustomTabBar extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: paddingHorizontal),
                 child: Row(
                   children: [
-                    _buildTabItem(0, 'Dashboard', 'assets/dasborad.png'),
-                    _buildTabItem(1, 'Accounts', 'assets/accounts.png'),
-                    _buildTabItem(2, 'Analytics', 'assets/analytics.png'),
-                    _buildTabItem(3, 'Categories', 'assets/catgorgy.png'),
+                    _buildTabItem(0, 'Dashboard', assetName: 'assets/dasborad.png'),
+                    _buildTabItem(1, 'Accounts', assetName: 'assets/accounts.png'),
+                    _buildTabItem(
+                      2,
+                      'Splits',
+                      iconData: Icons.call_split_rounded,
+                      badgeCount: unsettledSplitsCount,
+                    ),
+                    _buildTabItem(3, 'Analytics', assetName: 'assets/analytics.png'),
+                    _buildTabItem(4, 'Categories', assetName: 'assets/catgorgy.png'),
                   ],
                 ),
               ),
@@ -106,7 +114,13 @@ class CustomTabBar extends StatelessWidget {
     );
   }
 
-  Widget _buildTabItem(int index, String label, String assetName) {
+  Widget _buildTabItem(
+    int index,
+    String label, {
+    String? assetName,
+    IconData? iconData,
+    int badgeCount = 0,
+  }) {
     final isFocused = currentIndex == index;
     final unselectedColor = Colors.white.withValues(alpha: 0.6);
     final targetIconColor = isFocused ? const Color(0xFF7306DC) : unselectedColor;
@@ -126,6 +140,20 @@ class CustomTabBar extends StatelessWidget {
           duration: const Duration(milliseconds: 320),
           curve: Curves.easeOutCubic,
           builder: (context, animIconColor, child) {
+            final Widget iconWidget = assetName != null
+                ? Image.asset(
+                    assetName,
+                    width: 24,
+                    height: 24,
+                    cacheWidth: 96,
+                    color: animIconColor,
+                  )
+                : Icon(
+                    iconData,
+                    size: 23,
+                    color: animIconColor,
+                  );
+
             return Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
@@ -133,12 +161,35 @@ class CustomTabBar extends StatelessWidget {
                   scale: isFocused ? 1.08 : 1.0,
                   duration: const Duration(milliseconds: 260),
                   curve: Curves.easeOutBack,
-                  child: Image.asset(
-                    assetName,
-                    width: 24,
-                    height: 24,
-                    cacheWidth: 96,
-                    color: animIconColor,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      iconWidget,
+                      if (badgeCount > 0)
+                        Positioned(
+                          right: -8,
+                          top: -4,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF7306DC),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              badgeCount > 9 ? '9+' : '$badgeCount',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 9,
+                                fontWeight: FontWeight.w700,
+                                height: 1.1,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -147,9 +198,9 @@ class CustomTabBar extends StatelessWidget {
                     duration: const Duration(milliseconds: 320),
                     curve: Curves.easeOutCubic,
                     style: TextStyle(
-                      fontSize: 10,
+                      fontSize: 9.5,
                       color: targetLabelColor,
-                      letterSpacing: 0.2,
+                      letterSpacing: 0.1,
                       fontWeight: isFocused ? FontWeight.w600 : FontWeight.normal,
                     ),
                     child: Text(

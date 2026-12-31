@@ -54,20 +54,32 @@ const List<FeatureShowcaseStep> kDefaultFeatureShowcaseSteps = [
   ),
   FeatureShowcaseStep(
     tabIndex: 1,
-    badge: 'ACCOUNTS & IOU',
-    title: 'Accounts & Lent / Owed',
+    badge: 'ACCOUNTS',
+    title: 'Bank & Cash Balances',
     description:
-        'Your Bank and Cash accounts start at 0 — edit their opening balances anytime, drag to reorder, or track money you lent and borrowed.',
+        'Your Bank and Cash accounts start at 0 — edit opening balances anytime and drag to reorder them.',
     highlights: [
       'Tap Edit on Bank or Cash to set your current balance',
-      'Switch between Accounts and Lent & Owed at the top',
-      'Record partial repayments, settle up, or write off Bad Debt',
+      'Add new wallets, cards, or savings accounts anytime',
     ],
     icon: Icons.account_balance_wallet_outlined,
     accentColor: Color(0xFF00FF66),
   ),
   FeatureShowcaseStep(
     tabIndex: 2,
+    badge: 'SPLITS',
+    title: '1-on-1 Splits & Settle Up',
+    description:
+        'Split expenses with friends, track who owes whom, settle up anytime, or automatically log Bad Debt if someone won\'t pay back.',
+    highlights: [
+      'Supports equal, exact, %, and pure lent/borrowed IOUs',
+      'Mark uncollectible balances as Bad Debt without double-deducting',
+    ],
+    icon: Icons.call_split_rounded,
+    accentColor: Color(0xFF38BDF8),
+  ),
+  FeatureShowcaseStep(
+    tabIndex: 3,
     badge: 'ANALYTICS',
     title: 'True Net Worth & Charts',
     description:
@@ -80,7 +92,7 @@ const List<FeatureShowcaseStep> kDefaultFeatureShowcaseSteps = [
     accentColor: Color(0xFFFF2E43),
   ),
   FeatureShowcaseStep(
-    tabIndex: 2,
+    tabIndex: 3,
     badge: 'AI ASSISTANT',
     title: 'Ask Your Money',
     description:
@@ -93,7 +105,7 @@ const List<FeatureShowcaseStep> kDefaultFeatureShowcaseSteps = [
     accentColor: Color(0xFFC084FC),
   ),
   FeatureShowcaseStep(
-    tabIndex: 3,
+    tabIndex: 4,
     badge: 'CATEGORIES & SYNC',
     title: 'Categories, Alerts & Sync',
     description:

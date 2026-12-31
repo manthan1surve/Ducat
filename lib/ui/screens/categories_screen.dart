@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
+import '../../core/currency_format.dart';
 import '../../core/theme.dart';
 import '../../providers/app_provider.dart';
 import '../../models/models.dart';
@@ -10,6 +11,7 @@ import '../base/ui_factory.dart';
 import '../base/base_dialog.dart';
 import '../base/micro_animations.dart';
 import '../components/blur_button.dart';
+import '../components/budgets/budget_edit_dialog.dart';
 import '../components/fluent_emoji.dart';
 import '../components/validation_dialog.dart';
 
@@ -20,10 +22,13 @@ class CategoriesScreen extends BaseScreen {
   BaseScreenState<CategoriesScreen> createState() => _CategoriesScreenState();
 }
 
-class _CategoriesScreenState extends BaseScreenState<CategoriesScreen> {
+class _CategoriesScreenState extends BaseScreenState<CategoriesScreen>
+    with SingleTickerProviderStateMixin {
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _iconController = TextEditingController();
   String _type = 'expense';
+  late final AnimationController _listFadeController;
+  late final Animation<double> _listFadeAnimation;
 
   @override
   bool get hasOwnBackground => false;
@@ -35,10 +40,31 @@ class _CategoriesScreenState extends BaseScreenState<CategoriesScreen> {
       RegExp(r'^[^\x00-\x7F\p{L}\p{N}\p{P}\p{Z}]+$', unicode: true);
 
   @override
+  void initState() {
+    super.initState();
+    _listFadeController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 220),
+      value: 1.0,
+    );
+    _listFadeAnimation = CurvedAnimation(
+      parent: _listFadeController,
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  @override
   void dispose() {
+    _listFadeController.dispose();
     _nameController.dispose();
     _iconController.dispose();
     super.dispose();
+  }
+
+  void _switchCategoryType(String nextType) {
+    if (_type == nextType) return;
+    setState(() => _type = nextType);
+    _listFadeController.forward(from: 0.0);
   }
 
   void _showValidationDialog(String message) {
@@ -87,144 +113,183 @@ class _CategoriesScreenState extends BaseScreenState<CategoriesScreen> {
   @override
   Widget buildBody(BuildContext context) {
     final categories = context.select((AppProvider p) => p.categories);
+    final currentDate = context.select((AppProvider p) => p.currentDate);
+    final currency = context.select((AppProvider p) => p.currency);
+    final progressList = context.select(
+      (AppProvider p) => p.getBudgetsProgressForMonth(currentDate),
+    );
     final expenseCategories = categories.where((c) => c.type == 'expense').toList();
     final incomeCategories = categories.where((c) => c.type == 'income').toList();
+    final activeCategories = _type == 'income' ? incomeCategories : expenseCategories;
+    final budgetProgressByCat = <String, BudgetProgress>{
+      for (final p in progressList)
+        if (p.category case final cat?) cat.id: p,
+    };
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(20, 10, 20, 120),
+    return CustomScrollView(
+      physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Add Category Form Card using SolidCardWidget
-          SolidCardWidget(
-            borderRadius: 23.0,
-            margin: const EdgeInsets.only(bottom: 30),
-            padding: const EdgeInsets.all(24),
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+          sliver: SliverToBoxAdapter(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  "Add New Category",
-                  style: AppTypography.sectionTitle,
-                ),
-                const SizedBox(height: 15),
-                _buildInput("Category Name (e.g., Groceries)", _nameController),
-                const SizedBox(height: 12),
-                _buildEmojiPickerField(
-                  controller: _iconController,
-                  onPick: () => _openEmojiPicker(_iconController, () => setState(() {})),
-                ),
-                const SizedBox(height: 16),
-                Center(
-                  child: Container(
-                    width: 220,
-                    height: 50,
-                    decoration: BoxDecoration(
-                      color: Colors.black,
-                      borderRadius: BorderRadius.circular(30),
-                      border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
-                    ),
-                    child: Stack(
-                      children: [
-                        AnimatedPositioned(
-                          duration: const Duration(milliseconds: 300),
-                          curve: Curves.easeOutCubic,
-                          left: _type == 'expense' ? 3.0 : 110.0,
-                          top: 3,
-                          child: Container(
-                            width: 107,
-                            height: 44,
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(25),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.2),
-                                  blurRadius: 8,
-                                  offset: const Offset(0, 2),
+                // Add Category Form Card using SolidCardWidget
+                SolidCardWidget(
+                  borderRadius: 23.0,
+                  margin: const EdgeInsets.only(bottom: 30),
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        "Add New Category",
+                        style: AppTypography.sectionTitle,
+                      ),
+                      const SizedBox(height: 15),
+                      _buildInput("Category Name (e.g., Groceries)", _nameController),
+                      const SizedBox(height: 12),
+                      _buildEmojiPickerField(
+                        controller: _iconController,
+                        onPick: () => _openEmojiPicker(_iconController, () => setState(() {})),
+                      ),
+                      const SizedBox(height: 16),
+                      Center(
+                        child: Container(
+                          width: 220,
+                          height: 50,
+                          decoration: BoxDecoration(
+                            color: Colors.black,
+                            borderRadius: BorderRadius.circular(30),
+                            border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
+                          ),
+                          child: Stack(
+                            children: [
+                              AnimatedPositioned(
+                                duration: const Duration(milliseconds: 300),
+                                curve: Curves.easeOutCubic,
+                                left: _type == 'expense' ? 3.0 : 110.0,
+                                top: 3,
+                                child: Container(
+                                  width: 107,
+                                  height: 44,
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(25),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withValues(alpha: 0.2),
+                                        blurRadius: 8,
+                                        offset: const Offset(0, 2),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ],
-                            ),
+                              ),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: TactileScale(
+                                      pressedScale: 0.94,
+                                      onTap: () => _switchCategoryType('expense'),
+                                      child: Center(
+                                        child: AnimatedDefaultTextStyle(
+                                          duration: const Duration(milliseconds: 300),
+                                          curve: Curves.easeOutCubic,
+                                          style: GoogleFonts.inter(
+                                            fontSize: 14,
+                                            fontWeight: _type == 'expense' ? FontWeight.w700 : FontWeight.w600,
+                                            color: _type == 'expense' ? const Color(0xFFFF2E43) : Colors.white.withValues(alpha: 0.65),
+                                          ),
+                                          child: const Text('Expense'),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: TactileScale(
+                                      pressedScale: 0.94,
+                                      onTap: () => _switchCategoryType('income'),
+                                      child: Center(
+                                        child: AnimatedDefaultTextStyle(
+                                          duration: const Duration(milliseconds: 300),
+                                          curve: Curves.easeOutCubic,
+                                          style: GoogleFonts.inter(
+                                            fontSize: 14,
+                                            fontWeight: _type == 'income' ? FontWeight.w700 : FontWeight.w600,
+                                            color: _type == 'income' ? const Color(0xFF00A82D) : Colors.white.withValues(alpha: 0.65),
+                                          ),
+                                          child: const Text('Income'),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
                           ),
                         ),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: TactileScale(
-                                pressedScale: 0.94,
-                                onTap: () {
-                                  if (_type != 'expense') {
-                                    setState(() => _type = 'expense');
-                                  }
-                                },
-                                child: Center(
-                                  child: AnimatedDefaultTextStyle(
-                                    duration: const Duration(milliseconds: 300),
-                                    curve: Curves.easeOutCubic,
-                                    style: GoogleFonts.inter(
-                                      fontSize: 14,
-                                      fontWeight: _type == 'expense' ? FontWeight.w700 : FontWeight.w600,
-                                      color: _type == 'expense' ? const Color(0xFFFF2E43) : Colors.white.withValues(alpha: 0.65),
-                                    ),
-                                    child: const Text('Expense'),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            Expanded(
-                              child: TactileScale(
-                                pressedScale: 0.94,
-                                onTap: () {
-                                  if (_type != 'income') {
-                                    setState(() => _type = 'income');
-                                  }
-                                },
-                                child: Center(
-                                  child: AnimatedDefaultTextStyle(
-                                    duration: const Duration(milliseconds: 300),
-                                    curve: Curves.easeOutCubic,
-                                    style: GoogleFonts.inter(
-                                      fontSize: 14,
-                                      fontWeight: _type == 'income' ? FontWeight.w700 : FontWeight.w600,
-                                      color: _type == 'income' ? const Color(0xFF00A82D) : Colors.white.withValues(alpha: 0.65),
-                                    ),
-                                    child: const Text('Income'),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(height: 20),
+                      Center(child: BlurButton(text: "Add Category", onPressed: _handleAddCategory)),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 20),
-                Center(child: BlurButton(text: "Add Category", onPressed: _handleAddCategory)),
+
+                UIComponentFactory.buildSectionHeader(title: "Your Categories"),
+                const SizedBox(height: 15),
               ],
             ),
           ),
-
-          UIComponentFactory.buildSectionHeader(title: "Your Categories"),
-          const SizedBox(height: 15),
-
-          _SlidingCategoryList(
-            type: _type,
-            expenseCategories: expenseCategories,
-            incomeCategories: incomeCategories,
-            onEdit: _showEditCategoryDialog,
-            onDelete: (cat) {
-              try {
-                context.read<AppProvider>().deleteCategory(cat.id);
-                showSuccessNotification(context, 'Category "${cat.name}" Deleted');
-              } catch (e) {
-                _showValidationDialog(e.toString());
-              }
-            },
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 120),
+          sliver: SliverFadeTransition(
+            opacity: _listFadeAnimation,
+            sliver: activeCategories.isEmpty
+                ? SliverToBoxAdapter(
+                    child: SizedBox(
+                      key: ValueKey('empty_$_type'),
+                      width: double.infinity,
+                      child: UIComponentFactory.buildEmptyState(
+                        message: 'No $_type categories yet.',
+                        icon: Icons.category_outlined,
+                      ),
+                    ),
+                  )
+                : SliverList.builder(
+                    key: ValueKey('list_$_type'),
+                    itemCount: activeCategories.length,
+                    itemBuilder: (context, index) {
+                      final cat = activeCategories[index];
+                      final bp = budgetProgressByCat[cat.id];
+                      return _CategoryItemWidget(
+                        key: ValueKey(cat.id),
+                        category: cat,
+                        budgetProgress: bp,
+                        currencySymbol: currency.symbol,
+                        onEdit: () => _showEditCategoryDialog(cat, context.read<AppProvider>()),
+                        onEditBudget: () => showBudgetEditDialog(
+                          context,
+                          existingBudget: bp?.budget,
+                          fixedCategoryId: cat.id,
+                        ),
+                        onDelete: () {
+                          try {
+                            context.read<AppProvider>().deleteCategory(cat.id);
+                            showSuccessNotification(context, 'Category "${cat.name}" Deleted');
+                          } catch (e) {
+                            _showValidationDialog(e.toString());
+                          }
+                        },
+                      );
+                    },
+                  ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -325,8 +390,8 @@ class _CategoriesScreenState extends BaseScreenState<CategoriesScreen> {
   }
 
   void _showEditCategoryDialog(CategoryModel cat, AppProvider provider) {
-    final TextEditingController nameCtrl = TextEditingController(text: cat.name);
-    final TextEditingController iconCtrl = TextEditingController(text: cat.icon);
+    final nameCtrl = TextEditingController(text: cat.name);
+    final iconCtrl = TextEditingController(text: cat.icon);
 
     showSmoothModalDialog(
       context: context,
@@ -388,96 +453,31 @@ class _CategoriesScreenState extends BaseScreenState<CategoriesScreen> {
           },
         );
       },
-    );
+    ).whenComplete(() {
+      nameCtrl.dispose();
+      iconCtrl.dispose();
+    });
   }
 
-}
-
-// ─── Sliding Category List ──────────────────────────────────────────────────
-
-class _SlidingCategoryList extends StatelessWidget {
-  final String type;
-  final List<CategoryModel> expenseCategories;
-  final List<CategoryModel> incomeCategories;
-  final void Function(CategoryModel, AppProvider) onEdit;
-  final void Function(CategoryModel) onDelete;
-
-  const _SlidingCategoryList({
-    required this.type,
-    required this.expenseCategories,
-    required this.incomeCategories,
-    required this.onEdit,
-    required this.onDelete,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final activeCategories = type == 'income' ? incomeCategories : expenseCategories;
-    final isIncome = type == 'income';
-
-    return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 220),
-      switchInCurve: Curves.easeOutCubic,
-      switchOutCurve: Curves.easeInCubic,
-      layoutBuilder: (currentChild, previousChildren) {
-        return Stack(
-          alignment: Alignment.topCenter,
-          children: [
-            ...previousChildren,
-            ?currentChild,
-          ],
-        );
-      },
-      transitionBuilder: (child, animation) {
-        final offsetTween = isIncome
-            ? Tween<Offset>(begin: const Offset(0.06, 0.0), end: Offset.zero)
-            : Tween<Offset>(begin: const Offset(-0.06, 0.0), end: Offset.zero);
-
-        return FadeTransition(
-          opacity: animation,
-          child: SlideTransition(
-            position: offsetTween.animate(animation),
-            child: child,
-          ),
-        );
-      },
-      child: activeCategories.isEmpty
-          ? SizedBox(
-              key: ValueKey('empty_$type'),
-              width: double.infinity,
-              child: UIComponentFactory.buildEmptyState(
-                message: 'No $type categories yet.',
-                icon: Icons.category_outlined,
-              ),
-            )
-          : Column(
-              key: ValueKey('list_$type'),
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: activeCategories.map((cat) {
-                return _CategoryItemWidget(
-                  key: ValueKey(cat.id),
-                  category: cat,
-                  onEdit: () => onEdit(cat, context.read<AppProvider>()),
-                  onDelete: () => onDelete(cat),
-                );
-              }).toList(),
-            ),
-    );
-  }
 }
 
 // ─── Category Item Widget ────────────────────────────────────────────────────
 
 class _CategoryItemWidget extends StatefulWidget {
   final CategoryModel category;
+  final BudgetProgress? budgetProgress;
+  final String currencySymbol;
   final VoidCallback onEdit;
+  final VoidCallback onEditBudget;
   final VoidCallback onDelete;
 
   const _CategoryItemWidget({
     super.key,
     required this.category,
+    this.budgetProgress,
+    required this.currencySymbol,
     required this.onEdit,
+    required this.onEditBudget,
     required this.onDelete,
   });
 
@@ -604,15 +604,38 @@ class _CategoryItemWidgetState extends State<_CategoryItemWidget>
                         FluentEmoji(widget.category.icon, size: 26),
                         const SizedBox(width: 14),
                         Expanded(
-                          child: Text(
-                            widget.category.name,
-                            style: GoogleFonts.inter(
-                              color: Colors.white,
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                widget.category.name,
+                                style: GoogleFonts.inter(
+                                  color: Colors.white,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              if (widget.category.type == 'expense') ...[
+                                const SizedBox(height: 4),
+                                GestureDetector(
+                                  onTap: widget.onEditBudget,
+                                  behavior: HitTestBehavior.opaque,
+                                  child: widget.budgetProgress != null
+                                      ? _buildMiniBudgetBadge(widget.budgetProgress!)
+                                      : Text(
+                                          '+ Set monthly budget',
+                                          style: GoogleFonts.inter(
+                                            color: Colors.white38,
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                ),
+                              ],
+                            ],
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -633,6 +656,8 @@ class _CategoryItemWidgetState extends State<_CategoryItemWidget>
                               color: Colors.white70,
                               width: 17,
                               height: 17,
+                              cacheWidth: 51,
+                              cacheHeight: 51,
                             ),
                           ),
                         ),
@@ -667,6 +692,42 @@ class _CategoryItemWidgetState extends State<_CategoryItemWidget>
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildMiniBudgetBadge(BudgetProgress bp) {
+    final color = bp.isOverBudget
+        ? const Color(0xFFFF4D5A)
+        : bp.isNearLimit
+            ? const Color(0xFFFBBF24)
+            : const Color(0xFF5DF0A1);
+    final sym = widget.currencySymbol;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '$sym${bp.spent.formatIndianCurrency()} / $sym${bp.budget.monthlyLimit.formatIndianCurrency()}',
+          style: GoogleFonts.inter(
+            color: color,
+            fontSize: 11.5,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 4),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(100),
+          child: Container(
+            height: 4,
+            width: 140,
+            color: Colors.white.withValues(alpha: 0.10),
+            alignment: Alignment.centerLeft,
+            child: FractionallySizedBox(
+              widthFactor: bp.progress.clamp(0.0, 1.0),
+              child: Container(height: 4, color: color),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -707,62 +768,64 @@ class _FluentEmojiPickerDialogState extends State<_FluentEmojiPickerDialog> {
         child: Column(
           children: [
             Expanded(
-              child: ListView.builder(
-                padding: EdgeInsets.zero,
+              child: CustomScrollView(
                 physics: const BouncingScrollPhysics(),
-                itemCount: kFluentEmojiGroups.length,
-                itemBuilder: (context, groupIndex) {
-                  final group = kFluentEmojiGroups[groupIndex];
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(left: 4, bottom: 8),
-                          child: Text(
-                            group.label,
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.45),
-                              fontSize: 10,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: 1.2,
-                            ),
+                slivers: [
+                  for (final group in kFluentEmojiGroups) ...[
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 4, bottom: 8),
+                        child: Text(
+                          group.label,
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.45),
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 1.2,
                           ),
                         ),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: group.emojis.map((emoji) {
-                            final isSelected = emoji == widget.selectedEmoji;
-                            return TactileScale(
-                              pressedScale: 0.88,
-                              onTap: () => Navigator.of(context).pop(emoji),
-                              child: Container(
-                                width: 48,
-                                height: 48,
-                                decoration: BoxDecoration(
-                                  color: isSelected
-                                      ? Colors.white.withValues(alpha: 0.16)
-                                      : Colors.white.withValues(alpha: 0.05),
-                                  borderRadius: BorderRadius.circular(14),
-                                  border: Border.all(
-                                    color: isSelected
-                                        ? Colors.white.withValues(alpha: 0.55)
-                                        : Colors.white.withValues(alpha: 0.10),
-                                    width: isSelected ? 1.5 : 1.0,
-                                  ),
-                                ),
-                                alignment: Alignment.center,
-                                child: FluentEmoji(emoji, size: 28),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                      ],
+                      ),
                     ),
-                  );
-                },
+                    SliverPadding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      sliver: SliverGrid.builder(
+                        gridDelegate:
+                            const SliverGridDelegateWithMaxCrossAxisExtent(
+                          maxCrossAxisExtent: 56,
+                          mainAxisSpacing: 8,
+                          crossAxisSpacing: 8,
+                        ),
+                        itemCount: group.emojis.length,
+                        itemBuilder: (context, index) {
+                          final emoji = group.emojis[index];
+                          final isSelected = emoji == widget.selectedEmoji;
+                          return TactileScale(
+                            pressedScale: 0.88,
+                            onTap: () => Navigator.of(context).pop(emoji),
+                            child: Container(
+                              width: 48,
+                              height: 48,
+                              decoration: BoxDecoration(
+                                color: isSelected
+                                    ? Colors.white.withValues(alpha: 0.16)
+                                    : Colors.white.withValues(alpha: 0.05),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: isSelected
+                                      ? Colors.white.withValues(alpha: 0.55)
+                                      : Colors.white.withValues(alpha: 0.10),
+                                  width: isSelected ? 1.5 : 1.0,
+                                ),
+                              ),
+                              alignment: Alignment.center,
+                              child: FluentEmoji(emoji, size: 28),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
             const SizedBox(height: 10),

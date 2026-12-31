@@ -3,8 +3,15 @@ class AppUser {
   final String email;
   final String? photoPath;
   final String? name;
+  final String? username;
 
-  AppUser({required this.uid, required this.email, this.photoPath, this.name});
+  AppUser({
+    required this.uid,
+    required this.email,
+    this.photoPath,
+    this.name,
+    this.username,
+  });
 }
 
 class Account {
@@ -230,6 +237,441 @@ class DebtModel {
       'note': note,
       'date': date,
       if (dueDate != null) 'dueDate': dueDate,
+    };
+  }
+}
+
+/// A 1-on-1 Splitwise-style entry with a friend.
+///
+/// Unifies shared expenses, pure lent/borrowed IOUs, settlements, and
+/// bad-debt write-offs into a single ledger per friend:
+/// - `kind`: `'expense'` | `'settlement'` | `'bad_debt'`
+/// - `paidBy`: `'me'` | `'friend'`
+/// - `splitMethod`: `'equal'` | `'exact'` | `'percent'` | `'full_friend'` | `'full_me'`
+class SplitEntryModel {
+  final String id;
+  final String friendName;
+  final String kind;
+  final String paidBy;
+  final double totalAmount;
+  final double myShare;
+  final double friendShare;
+  final String splitMethod;
+  final String categoryId;
+  final String accountId;
+  final String note;
+  final int date;
+  final int? dueDate;
+  final String? linkedTxId;
+
+  const SplitEntryModel({
+    required this.id,
+    required this.friendName,
+    required this.kind,
+    required this.paidBy,
+    required this.totalAmount,
+    required this.myShare,
+    required this.friendShare,
+    this.splitMethod = 'equal',
+    this.categoryId = '',
+    this.accountId = '',
+    this.note = '',
+    required this.date,
+    this.dueDate,
+    this.linkedTxId,
+  });
+
+  /// Normalized key so "Rahul", "rahul ", and "RAHUL" share one ledger.
+  String get friendKey => friendName.trim().toLowerCase();
+
+  /// Effect on the friend's net balance:
+  /// positive (+) = friend owes you, negative (−) = you owe friend.
+  double get balanceDelta {
+    if (kind == 'expense') {
+      return paidBy == 'me' ? friendShare : -myShare;
+    }
+    if (kind == 'settlement') {
+      // Friend paying you reduces what they owe you;
+      // you paying friend reduces what you owe them.
+      return paidBy == 'friend' ? -totalAmount : totalAmount;
+    }
+    // kind == 'bad_debt': forgives remaining positive amount friend owed you.
+    return -totalAmount;
+  }
+
+  SplitEntryModel copyWith({
+    String? id,
+    String? friendName,
+    String? kind,
+    String? paidBy,
+    double? totalAmount,
+    double? myShare,
+    double? friendShare,
+    String? splitMethod,
+    String? categoryId,
+    String? accountId,
+    String? note,
+    int? date,
+    int? dueDate,
+    String? linkedTxId,
+  }) {
+    return SplitEntryModel(
+      id: id ?? this.id,
+      friendName: friendName ?? this.friendName,
+      kind: kind ?? this.kind,
+      paidBy: paidBy ?? this.paidBy,
+      totalAmount: totalAmount ?? this.totalAmount,
+      myShare: myShare ?? this.myShare,
+      friendShare: friendShare ?? this.friendShare,
+      splitMethod: splitMethod ?? this.splitMethod,
+      categoryId: categoryId ?? this.categoryId,
+      accountId: accountId ?? this.accountId,
+      note: note ?? this.note,
+      date: date ?? this.date,
+      dueDate: dueDate ?? this.dueDate,
+      linkedTxId: linkedTxId ?? this.linkedTxId,
+    );
+  }
+
+  factory SplitEntryModel.fromMap(String id, Map<String, dynamic> data) {
+    final rawKind = (data['kind'] ?? 'expense').toString();
+    final kind = (rawKind == 'settlement' || rawKind == 'bad_debt')
+        ? rawKind
+        : 'expense';
+    final paidBy = data['paidBy'] == 'friend' ? 'friend' : 'me';
+    return SplitEntryModel(
+      id: id,
+      friendName: (data['friendName'] ?? '').toString(),
+      kind: kind,
+      paidBy: paidBy,
+      totalAmount: (data['totalAmount'] ?? 0).toDouble(),
+      myShare: (data['myShare'] ?? 0).toDouble(),
+      friendShare: (data['friendShare'] ?? 0).toDouble(),
+      splitMethod: (data['splitMethod'] ?? 'equal').toString(),
+      categoryId: (data['categoryId'] ?? '').toString(),
+      accountId: (data['accountId'] ?? '').toString(),
+      note: (data['note'] ?? '').toString(),
+      date: (data['date'] ?? 0) as int,
+      dueDate: data['dueDate'] as int?,
+      linkedTxId: data['linkedTxId'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'friendName': friendName,
+      'kind': kind,
+      'paidBy': paidBy,
+      'totalAmount': totalAmount,
+      'myShare': myShare,
+      'friendShare': friendShare,
+      'splitMethod': splitMethod,
+      'categoryId': categoryId,
+      'accountId': accountId,
+      'note': note,
+      'date': date,
+      if (dueDate != null) 'dueDate': dueDate,
+      if (linkedTxId != null) 'linkedTxId': linkedTxId,
+    };
+  }
+}
+
+/// Aggregated 1-on-1 balance and history for a single friend.
+class FriendSplitSummary {
+  final String friendKey;
+  final String displayName;
+  final double netBalance;
+  final List<SplitEntryModel> entries;
+  final int lastActivityDate;
+  final int? nearestDueDate;
+
+  const FriendSplitSummary({
+    required this.friendKey,
+    required this.displayName,
+    required this.netBalance,
+    required this.entries,
+    required this.lastActivityDate,
+    this.nearestDueDate,
+  });
+
+  bool get isSettled => netBalance.abs() <= 0.009;
+  bool get friendOwesMe => netBalance > 0.009;
+  bool get iOweFriend => netBalance < -0.009;
+
+  /// Groups raw [splitEntries] into sorted [FriendSplitSummary] objects
+  /// (unsettled friends first, then most recent activity).
+  static List<FriendSplitSummary> groupByFriend(List<SplitEntryModel> splitEntries) {
+    final buckets = <String, List<SplitEntryModel>>{};
+    for (final entry in splitEntries) {
+      final key = entry.friendKey;
+      if (key.isEmpty) continue;
+      buckets.putIfAbsent(key, () => []).add(entry);
+    }
+
+    final summaries = <FriendSplitSummary>[];
+    for (final mapEntry in buckets.entries) {
+      final list = List<SplitEntryModel>.from(mapEntry.value)
+        ..sort((a, b) => b.date.compareTo(a.date));
+      double net = 0.0;
+      int? nearestDue;
+      for (final e in list) {
+        net += e.balanceDelta;
+        if (e.kind == 'expense' && e.dueDate != null) {
+          if (nearestDue == null || e.dueDate! < nearestDue) {
+            nearestDue = e.dueDate;
+          }
+        }
+      }
+      summaries.add(
+        FriendSplitSummary(
+          friendKey: mapEntry.key,
+          displayName: list.first.friendName.trim(),
+          netBalance: net.abs() <= 0.009 ? 0.0 : net,
+          entries: list,
+          lastActivityDate: list.first.date,
+          nearestDueDate: net.abs() <= 0.009 ? null : nearestDue,
+        ),
+      );
+    }
+
+    summaries.sort((a, b) {
+      if (a.isSettled != b.isSettled) {
+        return a.isSettled ? 1 : -1;
+      }
+      return b.lastActivityDate.compareTo(a.lastActivityDate);
+    });
+    return summaries;
+  }
+}
+
+/// Sentinel [BudgetModel.categoryId] representing the overall monthly budget.
+/// Note: Firestore forbids document IDs matching `__.*__`, so do not wrap in underscores.
+const String kOverallBudgetCategoryId = 'overall';
+
+/// Monthly spending limit for either all expenses ([kOverallBudgetCategoryId])
+/// or a single expense [CategoryModel].
+class BudgetModel {
+  final String id;
+  final String categoryId;
+  final double monthlyLimit;
+  final bool excludeBadDebt;
+  final int updatedAt;
+
+  const BudgetModel({
+    required this.id,
+    required this.categoryId,
+    required this.monthlyLimit,
+    this.excludeBadDebt = true,
+    required this.updatedAt,
+  });
+
+  bool get isOverall =>
+      categoryId == kOverallBudgetCategoryId || categoryId == '__overall__';
+
+  BudgetModel copyWith({
+    String? id,
+    String? categoryId,
+    double? monthlyLimit,
+    bool? excludeBadDebt,
+    int? updatedAt,
+  }) {
+    return BudgetModel(
+      id: id ?? this.id,
+      categoryId: categoryId ?? this.categoryId,
+      monthlyLimit: monthlyLimit ?? this.monthlyLimit,
+      excludeBadDebt: excludeBadDebt ?? this.excludeBadDebt,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+
+  factory BudgetModel.fromMap(String id, Map<String, dynamic> data) {
+    final rawExclude = data['excludeBadDebt'];
+    final excludeBadDebt = rawExclude == null
+        ? true
+        : (rawExclude == true || rawExclude == 1);
+    return BudgetModel(
+      id: id,
+      categoryId: (data['categoryId'] ?? id).toString(),
+      monthlyLimit: (data['monthlyLimit'] ?? 0).toDouble(),
+      excludeBadDebt: excludeBadDebt,
+      updatedAt: (data['updatedAt'] ?? 0) as int,
+    );
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'categoryId': categoryId,
+      'monthlyLimit': monthlyLimit,
+      'excludeBadDebt': excludeBadDebt,
+      'updatedAt': updatedAt,
+    };
+  }
+}
+
+/// Computed monthly progress snapshot for a [BudgetModel].
+class BudgetProgress {
+  final BudgetModel budget;
+  final CategoryModel? category;
+  final double spent;
+  final int daysRemaining;
+  final bool isCurrentMonth;
+
+  const BudgetProgress({
+    required this.budget,
+    required this.category,
+    required this.spent,
+    required this.daysRemaining,
+    required this.isCurrentMonth,
+  });
+
+  double get remaining => budget.monthlyLimit - spent;
+  double get progress =>
+      budget.monthlyLimit > 0 ? spent / budget.monthlyLimit : 0.0;
+  bool get isOverBudget => spent > budget.monthlyLimit + 0.009;
+  bool get isNearLimit => !isOverBudget && progress >= 0.75;
+  double get dailySafeSpend =>
+      (isCurrentMonth && remaining > 0 && daysRemaining > 0)
+          ? remaining / daysRemaining
+          : 0.0;
+
+  /// Computes progress snapshots for every budget in [budgets] for [month].
+  static List<BudgetProgress> computeForMonth({
+    required List<BudgetModel> budgets,
+    required List<TransactionModel> transactions,
+    required List<CategoryModel> categories,
+    required DateTime month,
+    DateTime? now,
+  }) {
+    if (budgets.isEmpty) return const [];
+
+    final refNow = now ?? DateTime.now();
+    final isCurrentMonth =
+        month.year == refNow.year && month.month == refNow.month;
+    final daysInMonth = DateTime(month.year, month.month + 1, 0).day;
+    final daysRemaining = isCurrentMonth
+        ? (daysInMonth - refNow.day + 1).clamp(1, 31)
+        : 0;
+
+    final catById = {for (final c in categories) c.id: c};
+    final badDebtCatIds = <String>{
+      for (final c in categories)
+        if (c.type == 'expense' &&
+            (c.name.trim().toLowerCase() == 'bad debt' ||
+                c.name.trim().toLowerCase() == 'bad debts'))
+          c.id,
+    };
+
+    double totalSpentAll = 0.0;
+    double totalSpentNoBadDebt = 0.0;
+    final spentByCat = <String, double>{};
+
+    for (final tx in transactions) {
+      if (tx.type != 'expense') continue;
+      final d = DateTime.fromMillisecondsSinceEpoch(tx.date);
+      if (d.year != month.year || d.month != month.month) continue;
+
+      totalSpentAll += tx.amount;
+      if (!badDebtCatIds.contains(tx.categoryId)) {
+        totalSpentNoBadDebt += tx.amount;
+      }
+      spentByCat[tx.categoryId] = (spentByCat[tx.categoryId] ?? 0.0) + tx.amount;
+    }
+
+    final results = <BudgetProgress>[];
+    for (final b in budgets) {
+      if (b.isOverall) {
+        results.add(
+          BudgetProgress(
+            budget: b,
+            category: null,
+            spent: b.excludeBadDebt ? totalSpentNoBadDebt : totalSpentAll,
+            daysRemaining: daysRemaining,
+            isCurrentMonth: isCurrentMonth,
+          ),
+        );
+      } else {
+        final cat = catById[b.categoryId];
+        if (cat == null) continue;
+        results.add(
+          BudgetProgress(
+            budget: b,
+            category: cat,
+            spent: spentByCat[b.categoryId] ?? 0.0,
+            daysRemaining: daysRemaining,
+            isCurrentMonth: isCurrentMonth,
+          ),
+        );
+      }
+    }
+
+    // Overall first, then highest progress % first.
+    results.sort((a, b) {
+      if (a.budget.isOverall != b.budget.isOverall) {
+        return a.budget.isOverall ? -1 : 1;
+      }
+      return b.progress.compareTo(a.progress);
+    });
+    return results;
+  }
+}
+
+/// Represents a followed Ducat user or a manual offline friend for quick 1-on-1 splits.
+class FriendModel {
+  final String id;
+  final String name;
+  final String username;
+  final String email;
+  final String? linkedUid;
+  final int createdAt;
+
+  const FriendModel({
+    required this.id,
+    required this.name,
+    this.username = '',
+    this.email = '',
+    this.linkedUid,
+    required this.createdAt,
+  });
+
+  bool get isAppUser => linkedUid != null && linkedUid!.isNotEmpty;
+  String get friendKey => name.trim().toLowerCase();
+
+  FriendModel copyWith({
+    String? id,
+    String? name,
+    String? username,
+    String? email,
+    String? linkedUid,
+    int? createdAt,
+  }) {
+    return FriendModel(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      username: username ?? this.username,
+      email: email ?? this.email,
+      linkedUid: linkedUid ?? this.linkedUid,
+      createdAt: createdAt ?? this.createdAt,
+    );
+  }
+
+  factory FriendModel.fromMap(String id, Map<String, dynamic> data) {
+    return FriendModel(
+      id: id,
+      name: (data['name'] ?? '').toString(),
+      username: (data['username'] ?? '').toString(),
+      email: (data['email'] ?? '').toString(),
+      linkedUid: data['linkedUid'] as String?,
+      createdAt: (data['createdAt'] ?? 0) as int,
+    );
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'name': name,
+      'username': username,
+      'email': email,
+      if (linkedUid != null && linkedUid!.isNotEmpty) 'linkedUid': linkedUid,
+      'createdAt': createdAt,
     };
   }
 }

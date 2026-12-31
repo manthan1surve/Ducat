@@ -8,6 +8,12 @@ class AppColors {
   static const Color accent = Color(0xFFFFFFFF);
   static const Color accentBright = Color(0xFFE0E0E0);
   static const Color danger = Color(0xFF888888);
+  static const Color positive = Color(0xFF00FF66);
+  static const Color negative = Color(0xFFFF2E43);
+  static const Color success = Color(0xFF00E676);
+  static const Color warning = Color(0xFFFF9800);
+  static const Color brand = Color(0xFF7306DC);
+  static const Color info = Color(0xFF00BCD4);
   static const Color background = Colors.transparent;
 }
 

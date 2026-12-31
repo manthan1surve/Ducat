@@ -103,8 +103,14 @@ class _BlurButtonState extends State<BlurButton> with SingleTickerProviderStateM
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  if (widget.imagePath != null) ...[
-                    Image.asset(widget.imagePath!, width: 22, height: 22),
+                  if (widget.imagePath case final imgPath?) ...[
+                    Image.asset(
+                      imgPath,
+                      width: 22,
+                      height: 22,
+                      cacheWidth: 66,
+                      cacheHeight: 66,
+                    ),
                     const SizedBox(width: 10),
                   ] else if (widget.icon != null) ...[
                     Icon(widget.icon, color: Colors.black, size: 20),

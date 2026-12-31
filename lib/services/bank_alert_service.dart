@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import '../core/app_logger.dart';
 import '../ui/components/floating_action_button.dart';
 
 class TransactionPrefill {
@@ -71,7 +72,7 @@ class BankAlertService {
         _dispatchPrefill(result);
       }
     } catch (e) {
-      debugPrint('BankAlertService.checkPendingTransaction error: $e');
+      AppLogger.log('BankAlert', 'BankAlertService.checkPendingTransaction error', error: e);
     }
   }
 

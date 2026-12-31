@@ -118,6 +118,8 @@ class FinancialAiAssistant {
   static final DateFormat _monthShortDayFormat = DateFormat('MMM dd');
   static final DateFormat _monthShortDFormat = DateFormat('MMM d');
   static final DateFormat _monthFullYearFormat = DateFormat('MMMM yyyy');
+  static final DateFormat _monthFullFormat = DateFormat('MMMM');
+  static final RegExp _whitespaceRegex = RegExp(r'\s+');
   static final RegExp _tokenRegex = RegExp(r'[a-z0-9]+');
   static final Map<String, RegExp> _wordBoundaryRegexCache = {};
 
@@ -150,6 +152,8 @@ class FinancialAiAssistant {
     required List<CategoryModel> categories,
     required CurrencyModel currency,
     List<DebtModel> debts = const [],
+    List<SplitEntryModel> splitEntries = const [],
+    List<BudgetModel> budgets = const [],
     DateTime? referenceDate,
   }) {
     final cleanQuery = query.trim().toLowerCase();
@@ -162,9 +166,17 @@ class FinancialAiAssistant {
 
     final now = referenceDate ?? DateTime.now();
 
-    // 0. Lent & Borrowed / Debt Queries ("who owes me", "how much do I owe", "Rahul owe")
-    if (_isDebtQuery(cleanQuery, debts)) {
-      return _handleDebtQuery(cleanQuery, debts, currency);
+    // 0. 1-on-1 Splits / Legacy Lent & Borrowed Queries ("who owes me", "Rahul owe", "split")
+    final effectiveDebts = splitEntries.isNotEmpty
+        ? _debtsFromSplits(splitEntries)
+        : debts;
+    if (_isDebtQuery(cleanQuery, effectiveDebts)) {
+      return _handleDebtQuery(cleanQuery, effectiveDebts, currency);
+    }
+
+    // 0b. Monthly Budget Queries ("how is my budget", "am I over budget", "food budget")
+    if (_isBudgetQuery(cleanQuery)) {
+      return _handleBudgetQuery(cleanQuery, budgets, transactions, categories, currency, now);
     }
 
     // 1. Month-End Projection (most specific future intent — checked first)
@@ -237,6 +249,23 @@ class FinancialAiAssistant {
   // Intent Classification Helpers
   // ──────────────────────────────────────────────────────────────────────────
 
+  static List<DebtModel> _debtsFromSplits(List<SplitEntryModel> splitEntries) {
+    final summaries = FriendSplitSummary.groupByFriend(splitEntries);
+    return [
+      for (final s in summaries)
+        DebtModel(
+          id: s.friendKey,
+          personName: s.displayName,
+          amount: s.isSettled ? 0.0 : s.netBalance.abs(),
+          paidAmount: 0.0,
+          type: s.iOweFriend ? 'borrowed' : 'lent',
+          note: s.entries.isNotEmpty ? s.entries.first.note : '',
+          date: s.lastActivityDate,
+          dueDate: s.nearestDueDate,
+        ),
+    ];
+  }
+
   static bool _isDebtQuery(String q, List<DebtModel> debts) {
     const debtWords = [
       'owe',
@@ -252,6 +281,8 @@ class FinancialAiAssistant {
       'debts',
       'repay',
       'settle',
+      'split',
+      'splits',
     ];
     if (debtWords.any((w) => _wordBoundaryRegex(w).hasMatch(q))) {
       return true;
@@ -407,6 +438,122 @@ class FinancialAiAssistant {
               if (pNet < 0) return 'You owe ${p.name} $sym${pNet.abs().formatIndianCurrency()}';
               return '${p.name}: balanced';
             }).toList(),
+    );
+  }
+
+  static bool _isBudgetQuery(String q) {
+    return _wordBoundaryRegex('budget').hasMatch(q) ||
+        _wordBoundaryRegex('budgets').hasMatch(q) ||
+        q.contains('over budget') ||
+        q.contains('spending limit');
+  }
+
+  static AiQueryResult _handleBudgetQuery(
+    String query,
+    List<BudgetModel> budgets,
+    List<TransactionModel> transactions,
+    List<CategoryModel> categories,
+    CurrencyModel currency,
+    DateTime now,
+  ) {
+    final sym = currency.symbol;
+    if (budgets.isEmpty) {
+      return AiQueryResult(
+        query: query,
+        title: 'Monthly Budgets',
+        heroValue: '${sym}0.00',
+        heroSubtitle: 'No monthly budgets set yet',
+        heroColor: Colors.white70,
+        periodLabel: _monthFullYearFormat.format(now),
+        insights: const [
+          'Set an overall or category budget in Analytics or Categories to track limits and daily safe spend.',
+        ],
+      );
+    }
+
+    final progresses = BudgetProgress.computeForMonth(
+      budgets: budgets,
+      transactions: transactions,
+      categories: categories,
+      month: DateTime(now.year, now.month, 1),
+      now: now,
+    );
+
+    // Check if query targets a specific budgeted category
+    BudgetProgress? matchedCategory;
+    for (final p in progresses) {
+      final cat = p.category;
+      if (cat == null) continue;
+      final catLower = cat.name.trim().toLowerCase();
+      if (query.contains(catLower) ||
+          catLower.split(_whitespaceRegex).any((w) => w.length >= 3 && _wordBoundaryRegex(w).hasMatch(query))) {
+        matchedCategory = p;
+        break;
+      }
+    }
+
+    if (matchedCategory != null) {
+      final p = matchedCategory;
+      final cat = p.category!;
+      final pct = (p.progress * 100).round();
+      return AiQueryResult(
+        query: query,
+        title: '${cat.name} Budget',
+        heroValue: p.isOverBudget
+            ? '-$sym${p.remaining.abs().formatIndianCurrency()}'
+            : '$sym${p.remaining.formatIndianCurrency()}',
+        heroSubtitle: p.isOverBudget
+            ? 'Over limit of $sym${p.budget.monthlyLimit.formatIndianCurrency()} ($pct%)'
+            : '$sym${p.spent.formatIndianCurrency()} of $sym${p.budget.monthlyLimit.formatIndianCurrency()} used ($pct%)',
+        heroColor: p.isOverBudget
+            ? const Color(0xFFFF2E43)
+            : (p.isNearLimit ? const Color(0xFFFBBF24) : const Color(0xFF00FF66)),
+        periodLabel: _monthFullYearFormat.format(now),
+        insights: [
+          if (!p.isOverBudget && p.dailySafeSpend > 0)
+            'Safe pace: $sym${p.dailySafeSpend.formatIndianCurrency()}/day for ${p.daysRemaining} day${p.daysRemaining == 1 ? '' : 's'} left.',
+          if (p.isOverBudget)
+            'Exceeded by $sym${p.remaining.abs().formatIndianCurrency()}.',
+        ],
+      );
+    }
+
+    BudgetProgress? overall;
+    final categoryBudgets = <BudgetProgress>[];
+    for (final p in progresses) {
+      if (p.budget.isOverall) {
+        overall = p;
+      } else {
+        categoryBudgets.add(p);
+      }
+    }
+
+    final primary = overall ?? progresses.first;
+    final pct = (primary.progress * 100).round();
+    final overCount = progresses.where((p) => p.isOverBudget).length;
+
+    return AiQueryResult(
+      query: query,
+      title: overall != null ? 'Overall Monthly Budget' : 'Monthly Budgets',
+      heroValue: overall != null
+          ? (overall.isOverBudget
+              ? '-$sym${overall.remaining.abs().formatIndianCurrency()}'
+              : '$sym${overall.remaining.formatIndianCurrency()}')
+          : '$overCount over limit',
+      heroSubtitle: overall != null
+          ? '${sym}${overall.spent.formatIndianCurrency()} / $sym${overall.budget.monthlyLimit.formatIndianCurrency()} ($pct%)'
+          : '${categoryBudgets.length} category budget${categoryBudgets.length == 1 ? '' : 's'} tracked',
+      heroColor: primary.isOverBudget
+          ? const Color(0xFFFF2E43)
+          : (primary.isNearLimit ? const Color(0xFFFBBF24) : const Color(0xFF00FF66)),
+      periodLabel: _monthFullYearFormat.format(now),
+      insights: [
+        if (overall != null && !overall.isOverBudget && overall.dailySafeSpend > 0)
+          'Safe daily spend: $sym${overall.dailySafeSpend.formatIndianCurrency()}/day (${overall.daysRemaining} days left).',
+        for (final p in categoryBudgets.take(5))
+          if (p.category case final cat?)
+            '${cat.icon} ${cat.name}: $sym${p.spent.formatIndianCurrency()} / $sym${p.budget.monthlyLimit.formatIndianCurrency()} (${(p.progress * 100).round()}%)',
+      ],
     );
   }
 
@@ -1343,8 +1490,8 @@ class FinancialAiAssistant {
     final lastStart = DateTime(now.year, now.month - 1, 1);
     final lastEnd = DateTime(now.year, now.month, 0, 23, 59, 59, 999);
 
-    final curMonthName = DateFormat('MMMM').format(curStart);
-    final lastMonthName = DateFormat('MMMM').format(lastStart);
+    final curMonthName = _monthFullFormat.format(curStart);
+    final lastMonthName = _monthFullFormat.format(lastStart);
 
     final curTrans = transactions.where((t) {
       if (t.type != 'expense') return false;
@@ -1623,8 +1770,8 @@ class FinancialAiAssistant {
     final diff = curTotal - lastTotal;
     final diffPct = lastTotal > 0 ? (diff / lastTotal) * 100 : (curTotal > 0 ? 100.0 : 0.0);
 
-    final curMonthName = DateFormat('MMMM').format(curStart);
-    final lastMonthName = DateFormat('MMMM').format(lastStart);
+    final curMonthName = _monthFullFormat.format(curStart);
+    final lastMonthName = _monthFullFormat.format(lastStart);
 
     final isHigher = diff > 0;
     final sign = isHigher ? "+" : "-";
@@ -1930,7 +2077,7 @@ class FinancialAiAssistant {
       nextYearNum += 1;
     }
     final nextMonthDate = DateTime(nextYearNum, nextMonthNum, 1);
-    final nextMonthName = DateFormat('MMMM yyyy').format(nextMonthDate);
+    final nextMonthName = _monthFullYearFormat.format(nextMonthDate);
     final daysInNextMonth = DateTime(nextYearNum, nextMonthNum + 1, 0).day;
 
     // Current month pacing fallback
@@ -2215,7 +2362,7 @@ class FinancialAiAssistant {
     final double projectedMonthEnd;
     final String subtitle;
     final String note;
-    final monthName = DateFormat('MMMM').format(curStart);
+    final monthName = _monthFullFormat.format(curStart);
     final insights = <String>[
       "${isIncome ? 'Earned' : 'Spent'} so far: ${currency.symbol}${totalAmount.formatIndianCurrency()} (Day $daysElapsed of $daysInMonth)",
       "Current daily pace: ${currency.symbol}${currentDailyPace.formatIndianCurrency()}/day",

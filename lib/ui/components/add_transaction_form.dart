@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../../core/currency_format.dart';
 import '../../providers/app_provider.dart';
 import '../../models/models.dart';
 import '../../services/bank_alert_service.dart';
@@ -42,21 +43,27 @@ class _AddTransactionFormState extends State<AddTransactionForm> {
   CategoryModel? _selectedCategory;
   DateTime _selectedDate = DateTime.now();
 
+  static final DateFormat _dateChipFormat = DateFormat('MMM dd, yyyy');
+  static final DateFormat _timeChipFormat = DateFormat('hh:mm a');
+  static final NumberFormat _amountIntFormat = NumberFormat.decimalPattern('en_IN');
+  static final RegExp _trailingDotZeroRegex = RegExp(r'\.0$');
+  static final RegExp _nonDigitsRegex = RegExp(r'[^0-9]');
+
   static String _formatAmountText(double amount) {
-    final cleanText = amount.toString().replaceAll(RegExp(r'\.0$'), '');
+    final cleanText = amount.toString().replaceAll(_trailingDotZeroRegex, '');
     final parts = cleanText.split('.');
     String intPart = parts[0];
     final decPart = parts.length > 1 ? '.${parts[1]}' : '';
     final number = int.tryParse(intPart);
     if (number != null) {
-      intPart = NumberFormat.decimalPattern('en_IN').format(number);
+      intPart = _amountIntFormat.format(number);
     }
     return intPart + decPart;
   }
 
   static Account _matchAccount(List<Account> accounts, String hint) {
     if (hint.isNotEmpty) {
-      final digits = hint.replaceAll(RegExp(r'[^0-9]'), '');
+      final digits = hint.replaceAll(_nonDigitsRegex, '');
       final lowerHint = hint.toLowerCase();
       for (final acc in accounts) {
         final lowerName = acc.name.toLowerCase();
@@ -93,16 +100,15 @@ class _AddTransactionFormState extends State<AddTransactionForm> {
       if (widget.existingTransaction != null) {
         final tx = widget.existingTransaction!;
         setState(() {
-          try {
-            _selectedAccount = provider.accounts.firstWhere((a) => a.id == tx.accountId);
-          } catch (_) {}
-          try {
-            _selectedCategory = provider.categories.firstWhere((c) => c.id == tx.categoryId);
-          } catch (_) {}
+          final accIdx = provider.accounts.indexWhere((a) => a.id == tx.accountId);
+          if (accIdx != -1) _selectedAccount = provider.accounts[accIdx];
+          final catIdx = provider.categories.indexWhere((c) => c.id == tx.categoryId);
+          if (catIdx != -1) _selectedCategory = provider.categories[catIdx];
         });
       } else if (provider.accounts.isNotEmpty) {
-        final matched = widget.prefill != null
-            ? _matchAccount(provider.accounts, widget.prefill!.accountHint)
+        final prefill = widget.prefill;
+        final matched = prefill != null
+            ? _matchAccount(provider.accounts, prefill.accountHint)
             : provider.accounts.first;
         setState(() {
           _selectedAccount = matched;
@@ -209,12 +215,19 @@ class _AddTransactionFormState extends State<AddTransactionForm> {
       return;
     }
 
+    final fromAccount = _selectedAccount;
+    if (fromAccount == null) {
+      showValidationDialog(context, 'Please select an account.');
+      return;
+    }
+
+    final toAccount = _selectedToAccount;
     if (_type == 'transfer') {
-      if (_selectedToAccount == null) {
+      if (toAccount == null) {
         showValidationDialog(context, 'Please select a destination account.');
         return;
       }
-      if (_selectedAccount!.id == _selectedToAccount!.id) {
+      if (fromAccount.id == toAccount.id) {
         showValidationDialog(context, 'Source and destination accounts must be different.');
         return;
       }
@@ -239,20 +252,39 @@ class _AddTransactionFormState extends State<AddTransactionForm> {
         amount: value,
         type: _type,
         categoryId: _type == 'transfer' ? '' : (_selectedCategory?.id ?? ''),
-        accountId: _selectedAccount!.id,
-        toAccountId: _type == 'transfer' ? (_selectedToAccount?.id ?? '') : '',
+        accountId: fromAccount.id,
+        toAccountId: _type == 'transfer' ? (toAccount?.id ?? '') : '',
         note: _noteController.text.trim().isEmpty && _type == 'transfer' 
-            ? 'Transfer to ${_selectedToAccount?.name ?? 'account'}' 
+            ? 'Transfer to ${toAccount?.name ?? 'account'}' 
             : _noteController.text.trim(),
         date: _selectedDate.millisecondsSinceEpoch,
       );
 
+      final rootCtx = Navigator.of(context, rootNavigator: true).context;
+      final isNewExpense =
+          widget.existingTransaction == null && transaction.type == 'expense';
+      final txMonth = DateTime(_selectedDate.year, _selectedDate.month, 1);
+      final prevProgressList = isNewExpense && provider.budgets.isNotEmpty
+          ? provider.getBudgetsProgressForMonth(txMonth)
+          : const <BudgetProgress>[];
+
       widget.onComplete?.call();
 
       if (widget.existingTransaction != null) {
-        provider.updateTransaction(widget.existingTransaction!, transaction);
+        await provider.updateTransaction(widget.existingTransaction!, transaction);
       } else {
-        provider.addTransaction(transaction);
+        await provider.addTransaction(transaction);
+      }
+
+      if (isNewExpense && provider.budgets.isNotEmpty) {
+        final nextProgressList = provider.getBudgetsProgressForMonth(txMonth);
+        _maybeNotifyBudgetThreshold(
+          rootCtx,
+          prevProgressList,
+          nextProgressList,
+          transaction.categoryId,
+          provider.currency.symbol,
+        );
       }
       
       if (mounted) {
@@ -267,6 +299,79 @@ class _AddTransactionFormState extends State<AddTransactionForm> {
       if (!mounted) return;
       showValidationDialog(context, error.toString());
     }
+  }
+
+  void _maybeNotifyBudgetThreshold(
+    BuildContext rootCtx,
+    List<BudgetProgress> prevList,
+    List<BudgetProgress> nextList,
+    String categoryId,
+    String sym,
+  ) {
+    if (!rootCtx.mounted) return;
+
+    BudgetProgress? findByCat(List<BudgetProgress> list, String id) {
+      for (final p in list) {
+        if (p.budget.categoryId == id) return p;
+      }
+      return null;
+    }
+
+    String? alertMsg;
+    bool isOver = false;
+
+    // Prioritize category budget alert, then fall back to overall monthly cap.
+    for (final targetId in [categoryId, kOverallBudgetCategoryId]) {
+      if (targetId.isEmpty) continue;
+      final prev = findByCat(prevList, targetId);
+      final next = findByCat(nextList, targetId);
+      if (next == null) continue;
+
+      final label = next.budget.isOverall
+          ? 'Overall monthly budget'
+          : (next.category?.name ?? 'Category budget');
+      final prevRatio = prev?.progress ?? 0.0;
+
+      if (next.isOverBudget && (prevRatio < 1.0 || next.isOverBudget)) {
+        isOver = true;
+        alertMsg =
+            '$label exceeded by $sym${next.remaining.abs().formatIndianCurrency()}';
+        break;
+      } else if (next.progress >= 0.80 && prevRatio < 0.80) {
+        alertMsg =
+            '$label hit ${(next.progress * 100).round()}% of $sym${next.budget.monthlyLimit.formatIndianCurrency()}';
+        break;
+      }
+    }
+
+    if (alertMsg == null) return;
+    final messenger = ScaffoldMessenger.maybeOf(rootCtx);
+    messenger?.hideCurrentSnackBar();
+    messenger?.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: isOver
+            ? const Color(0xFF47121A)
+            : const Color(0xFF3A2A0A),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(
+            color: isOver
+                ? const Color(0xFFFF4D5A).withValues(alpha: 0.5)
+                : const Color(0xFFFBBF24).withValues(alpha: 0.5),
+          ),
+        ),
+        content: Text(
+          alertMsg,
+          style: GoogleFonts.inter(
+            color: Colors.white,
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        duration: const Duration(seconds: 4),
+      ),
+    );
   }
 
   @override
@@ -601,8 +706,7 @@ class _AddTransactionFormState extends State<AddTransactionForm> {
                                             size: 16),
                                         const SizedBox(width: 8),
                                         Text(
-                                          DateFormat('MMM dd, yyyy')
-                                              .format(_selectedDate),
+                                          _dateChipFormat.format(_selectedDate),
                                           style: const TextStyle(
                                               color: Colors.white,
                                               fontSize: 14,
@@ -644,8 +748,7 @@ class _AddTransactionFormState extends State<AddTransactionForm> {
                                           size: 16),
                                       const SizedBox(width: 8),
                                       Text(
-                                        DateFormat('hh:mm a')
-                                            .format(_selectedDate),
+                                        _timeChipFormat.format(_selectedDate),
                                         style: const TextStyle(
                                             color: Colors.white,
                                             fontSize: 14,
@@ -697,9 +800,9 @@ class _AddTransactionFormState extends State<AddTransactionForm> {
 }
 
 class IndianCurrencyFormatter extends TextInputFormatter {
-  // Static singleton — NumberFormat construction is expensive (locale lookup).
-  // Reusing one instance eliminates repeated allocations on every keystroke.
+  // Static singleton — NumberFormat & RegExp construction is expensive.
   static final NumberFormat _fmt = NumberFormat.decimalPattern('en_IN');
+  static final RegExp _nonNumericRegex = RegExp(r'[^0-9.]');
 
   @override
   TextEditingValue formatEditUpdate(
@@ -708,7 +811,7 @@ class IndianCurrencyFormatter extends TextInputFormatter {
       return newValue;
     }
 
-    String cleanText = newValue.text.replaceAll(RegExp(r'[^0-9.]'), '');
+    String cleanText = newValue.text.replaceAll(_nonNumericRegex, '');
 
     if (cleanText.contains('.')) {
       final parts = cleanText.split('.');

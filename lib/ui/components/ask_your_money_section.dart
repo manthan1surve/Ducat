@@ -18,6 +18,8 @@ class _AiQueryComputeInput {
   final List<TransactionModel> transactions;
   final List<CategoryModel> categories;
   final List<DebtModel> debts;
+  final List<SplitEntryModel> splitEntries;
+  final List<BudgetModel> budgets;
   final CurrencyModel currency;
 
   const _AiQueryComputeInput({
@@ -25,6 +27,8 @@ class _AiQueryComputeInput {
     required this.transactions,
     required this.categories,
     required this.debts,
+    required this.splitEntries,
+    required this.budgets,
     required this.currency,
   });
 }
@@ -35,6 +39,8 @@ AiQueryResult _processAiQueryInBackground(_AiQueryComputeInput input) {
     transactions: input.transactions,
     categories: input.categories,
     debts: input.debts,
+    splitEntries: input.splitEntries,
+    budgets: input.budgets,
     currency: input.currency,
   );
 }
@@ -45,6 +51,8 @@ class AskYourMoneySection extends StatefulWidget {
   final List<CategoryModel> categories;
   final List<Account> accounts;
   final List<DebtModel> debts;
+  final List<SplitEntryModel> splitEntries;
+  final List<BudgetModel> budgets;
   final CurrencyModel currency;
 
   const AskYourMoneySection({
@@ -53,6 +61,8 @@ class AskYourMoneySection extends StatefulWidget {
     required this.categories,
     required this.accounts,
     this.debts = const [],
+    this.splitEntries = const [],
+    this.budgets = const [],
     required this.currency,
   });
 
@@ -96,6 +106,8 @@ class _AskYourMoneySectionState extends State<AskYourMoneySection> {
         '${identityHashCode(widget.transactions)}_${widget.transactions.length}_'
         '${identityHashCode(widget.categories)}_${widget.categories.length}_'
         '${identityHashCode(widget.debts)}_${widget.debts.length}_'
+        '${identityHashCode(widget.splitEntries)}_${widget.splitEntries.length}_'
+        '${identityHashCode(widget.budgets)}_${widget.budgets.length}_'
         '${widget.currency.code}_${text.toLowerCase()}';
     final cached = _queryCache.remove(cacheKey);
     if (cached != null) {
@@ -124,6 +136,8 @@ class _AskYourMoneySectionState extends State<AskYourMoneySection> {
         transactions: widget.transactions,
         categories: widget.categories,
         debts: widget.debts,
+        splitEntries: widget.splitEntries,
+        budgets: widget.budgets,
         currency: widget.currency,
       );
 
@@ -156,16 +170,19 @@ class _AskYourMoneySectionState extends State<AskYourMoneySection> {
     });
   }
 
+  static final DateFormat _dayHeaderFormat = DateFormat('MMM dd, EEEE');
+
   void _showTransactionsModal(AiQueryResult result) {
     HapticFeedback.lightImpact();
     final accountMap = {for (var a in widget.accounts) a.id: a};
+    final categoryMap = {for (var c in widget.categories) c.id: c};
     final targetTrans = List<TransactionModel>.from(result.matchedTransactions);
     targetTrans.sort((a, b) => b.date.compareTo(a.date));
 
     final Map<String, List<TransactionModel>> grouped = {};
     for (var t in targetTrans) {
       final dateObj = DateTime.fromMillisecondsSinceEpoch(t.date);
-      final dateString = DateFormat('MMM dd, EEEE').format(dateObj);
+      final dateString = _dayHeaderFormat.format(dateObj);
       grouped.putIfAbsent(dateString, () => []).add(t);
     }
 
@@ -175,15 +192,23 @@ class _AskYourMoneySectionState extends State<AskYourMoneySection> {
         bool isNewToOld = true;
         return StatefulBuilder(
           builder: (context, setModalState) {
-            for (var key in grouped.keys) {
-              grouped[key]!.sort((a, b) => isNewToOld ? b.date.compareTo(a.date) : a.date.compareTo(b.date));
+            for (final list in grouped.values) {
+              list.sort((a, b) => isNewToOld ? b.date.compareTo(a.date) : a.date.compareTo(b.date));
             }
             final sortedKeys = grouped.keys.toList()
               ..sort((a, b) {
-                final dateA = grouped[a]!.first.date;
-                final dateB = grouped[b]!.first.date;
+                final listA = grouped[a];
+                final listB = grouped[b];
+                final dateA = (listA != null && listA.isNotEmpty) ? listA.first.date : 0;
+                final dateB = (listB != null && listB.isNotEmpty) ? listB.first.date : 0;
                 return isNewToOld ? dateB.compareTo(dateA) : dateA.compareTo(dateB);
               });
+            final flatItems = <Object>[
+              for (final key in sortedKeys) ...[
+                key,
+                ...?grouped[key],
+              ],
+            ];
 
             return Dialog(
               backgroundColor: Colors.transparent,
@@ -270,96 +295,98 @@ class _AskYourMoneySectionState extends State<AskYourMoneySection> {
                               child: ListView.builder(
                                 shrinkWrap: true,
                                 physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-                                itemCount: sortedKeys.length,
+                                itemCount: flatItems.length,
                                 itemBuilder: (context, index) {
-                                  final dateKey = sortedKeys[index];
-                                  final dayTrans = grouped[dateKey]!;
-                                  return Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        dateKey,
-                                        style: GoogleFonts.inter(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
+                                  final entry = flatItems[index];
+                                  if (entry is String) {
+                                    return Padding(
+                                      padding: EdgeInsets.only(top: index == 0 ? 0 : 8),
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            entry,
+                                            style: GoogleFonts.inter(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold),
+                                          ),
+                                          const SizedBox(height: 8),
+                                          Container(height: 1, color: Colors.white.withValues(alpha: 0.2)),
+                                          const SizedBox(height: 12),
+                                        ],
                                       ),
-                                      const SizedBox(height: 8),
-                                      Container(height: 1, color: Colors.white.withValues(alpha: 0.2)),
-                                      const SizedBox(height: 12),
-                                      ...dayTrans.map((t) {
-                                        final acc = accountMap[t.accountId];
-                                        final sign = t.type == 'expense' ? '-' : (t.type == 'income' ? '+' : '');
-                                        final amountColor = t.type == 'expense'
-                                            ? const Color(0xFFFF2E43)
-                                            : (t.type == 'income' ? const Color(0xFF00FF66) : Colors.white);
+                                    );
+                                  }
+                                  if (entry is! TransactionModel) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  final t = entry;
+                                  final acc = accountMap[t.accountId];
+                                  final sign = t.type == 'expense' ? '-' : (t.type == 'income' ? '+' : '');
+                                  final amountColor = t.type == 'expense'
+                                      ? const Color(0xFFFF2E43)
+                                      : (t.type == 'income' ? const Color(0xFF00FF66) : Colors.white);
 
-                                        return GestureDetector(
-                                          onTap: () {
-                                            CategoryModel? cat;
-                                            try {
-                                              cat = widget.categories.firstWhere((c) => c.id == t.categoryId);
-                                            } catch (_) {}
-                                            showDialog(
-                                              context: context,
-                                              builder: (ctx) => TransactionDetailsDialog(
-                                                transaction: t,
-                                                parentContext: context,
-                                                category: cat,
-                                                account: acc,
-                                              ),
-                                            );
-                                          },
-                                          behavior: HitTestBehavior.opaque,
-                                          child: Padding(
-                                            padding: const EdgeInsets.only(bottom: 16),
+                                  return GestureDetector(
+                                    onTap: () {
+                                      final cat = categoryMap[t.categoryId];
+                                      showDialog(
+                                        context: context,
+                                        builder: (ctx) => TransactionDetailsDialog(
+                                          transaction: t,
+                                          parentContext: context,
+                                          category: cat,
+                                          account: acc,
+                                        ),
+                                      );
+                                    },
+                                    behavior: HitTestBehavior.opaque,
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(bottom: 16),
+                                      child: Row(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Container(
+                                            width: 6,
+                                            height: 6,
+                                            margin: const EdgeInsets.only(top: 6, right: 12),
+                                            decoration: BoxDecoration(
+                                              color: Colors.white.withValues(alpha: 0.5),
+                                              shape: BoxShape.circle,
+                                            ),
+                                          ),
+                                          Expanded(
                                             child: Row(
                                               crossAxisAlignment: CrossAxisAlignment.start,
                                               children: [
-                                                Container(
-                                                  width: 6,
-                                                  height: 6,
-                                                  margin: const EdgeInsets.only(top: 6, right: 12),
-                                                  decoration: BoxDecoration(
-                                                    color: Colors.white.withValues(alpha: 0.5),
-                                                    shape: BoxShape.circle,
-                                                  ),
-                                                ),
-                                                Expanded(
-                                                  child: Row(
-                                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                                    children: [
-                                                      Text(
-                                                        acc?.name ?? 'Unknown',
-                                                        style: GoogleFonts.inter(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w500),
-                                                      ),
-                                                      if (t.note.isNotEmpty) ...[
-                                                        const SizedBox(width: 8),
-                                                        Expanded(
-                                                          child: Text(
-                                                            '" ${t.note} "',
-                                                            style: GoogleFonts.inter(
-                                                              color: Colors.white.withValues(alpha: 0.4),
-                                                              fontSize: 16,
-                                                              fontStyle: FontStyle.italic,
-                                                            ),
-                                                            maxLines: 1,
-                                                            overflow: TextOverflow.ellipsis,
-                                                          ),
-                                                        ),
-                                                      ],
-                                                    ],
-                                                  ),
-                                                ),
-                                                const SizedBox(width: 8),
                                                 Text(
-                                                  "$sign${widget.currency.symbol}${t.amount.formatIndianCurrency()}",
-                                                  style: GoogleFonts.inter(color: amountColor, fontSize: 16, fontWeight: FontWeight.w600),
+                                                  acc?.name ?? 'Unknown',
+                                                  style: GoogleFonts.inter(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w500),
                                                 ),
+                                                if (t.note.isNotEmpty) ...[
+                                                  const SizedBox(width: 8),
+                                                  Expanded(
+                                                    child: Text(
+                                                      '" ${t.note} "',
+                                                      style: GoogleFonts.inter(
+                                                        color: Colors.white.withValues(alpha: 0.4),
+                                                        fontSize: 16,
+                                                        fontStyle: FontStyle.italic,
+                                                      ),
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
+                                                    ),
+                                                  ),
+                                                ],
                                               ],
                                             ),
                                           ),
-                                        );
-                                      }),
-                                      const SizedBox(height: 8),
-                                    ],
+                                          const SizedBox(width: 8),
+                                          Text(
+                                            "$sign${widget.currency.symbol}${t.amount.formatIndianCurrency()}",
+                                            style: GoogleFonts.inter(color: amountColor, fontSize: 16, fontWeight: FontWeight.w600),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                                   );
                                 },
                               ),
@@ -860,102 +887,113 @@ class _AskYourMoneySectionState extends State<AskYourMoneySection> {
             const SizedBox(height: 18),
             Container(height: 1, color: Colors.white.withValues(alpha: 0.06)),
             const SizedBox(height: 16),
-            ...result.monthlySeries.map((item) {
-              final barColor = result.isSavingsResult
-                  ? (item.amount >= 0 ? const Color(0xFF00FF66) : const Color(0xFFFF2E43))
-                  : result.heroColor;
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 14),
-                child: Column(
-                  children: [
-                    Row(
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 340),
+              child: ListView.builder(
+                shrinkWrap: true,
+                padding: EdgeInsets.zero,
+                physics: result.monthlySeries.length > 6
+                    ? const BouncingScrollPhysics()
+                    : const NeverScrollableScrollPhysics(),
+                itemCount: result.monthlySeries.length,
+                itemBuilder: (context, index) {
+                  final item = result.monthlySeries[index];
+                  final barColor = result.isSavingsResult
+                      ? (item.amount >= 0 ? const Color(0xFF00FF66) : const Color(0xFFFF2E43))
+                      : result.heroColor;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: Column(
                       children: [
-                        const SizedBox(width: 0),
-                        Expanded(
-                          child: Row(
-                            children: [
-                              Text(
-                                item.monthLabel,
-                                style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              if (item.isCurrentMonth) ...[
-                                const SizedBox(width: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFFF9800).withValues(alpha: 0.2),
-                                    borderRadius: BorderRadius.circular(4),
-                                    border: Border.all(
-                                        color: const Color(0xFFFF9800).withValues(alpha: 0.4)),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  Text(
+                                    item.monthLabel,
+                                    style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                   ),
-                                  child: const Text(
-                                    'IN PROGRESS',
-                                    style: TextStyle(
-                                      color: Color(0xFFFF9800),
-                                      fontSize: 8,
-                                      fontWeight: FontWeight.bold,
-                                      letterSpacing: 0.4,
+                                  if (item.isCurrentMonth) ...[
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFFF9800).withValues(alpha: 0.2),
+                                        borderRadius: BorderRadius.circular(4),
+                                        border: Border.all(
+                                            color: const Color(0xFFFF9800).withValues(alpha: 0.4)),
+                                      ),
+                                      child: const Text(
+                                        'IN PROGRESS',
+                                        style: TextStyle(
+                                          color: Color(0xFFFF9800),
+                                          fontSize: 8,
+                                          fontWeight: FontWeight.bold,
+                                          letterSpacing: 0.4,
+                                        ),
+                                      ),
                                     ),
-                                  ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            Text(
+                              '${item.amount < 0 ? '-' : ''}${widget.currency.symbol}${item.amount.abs().formatIndianCurrency()}',
+                              style: GoogleFonts.inter(
+                                  color: barColor,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 6),
+                              child: Text(
+                                "|",
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.2),
+                                  fontSize: 12,
                                 ),
-                              ],
-                            ],
-                          ),
+                              ),
+                            ),
+                            Text(
+                              '${item.percentage.toStringAsFixed(0)}%',
+                              style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.55),
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600),
+                            ),
+                          ],
                         ),
-                        Text(
-                          '${item.amount < 0 ? '-' : ''}${widget.currency.symbol}${item.amount.abs().formatIndianCurrency()}',
-                          style: GoogleFonts.inter(
-                              color: barColor,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          child: Text(
-                            "|",
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.2),
-                              fontSize: 12,
+                        const SizedBox(height: 8),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: Container(
+                            height: 6,
+                            width: double.infinity,
+                            color: Colors.white.withValues(alpha: 0.08),
+                            alignment: Alignment.centerLeft,
+                            child: FractionallySizedBox(
+                              widthFactor: (item.percentage / 100).clamp(0.0, 1.0),
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: barColor.withValues(alpha: 0.85),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                              ),
                             ),
                           ),
-                        ),
-                        Text(
-                          '${item.percentage.toStringAsFixed(0)}%',
-                          style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.55),
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 8),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(6),
-                      child: Container(
-                        height: 6,
-                        width: double.infinity,
-                        color: Colors.white.withValues(alpha: 0.08),
-                        alignment: Alignment.centerLeft,
-                        child: FractionallySizedBox(
-                          widthFactor: (item.percentage / 100).clamp(0.0, 1.0),
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: barColor.withValues(alpha: 0.85),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            }),
+                  );
+                },
+              ),
+            ),
           ],
           if (result.insights.isNotEmpty) ...[
             const SizedBox(height: 14),
