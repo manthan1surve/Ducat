@@ -242,7 +242,7 @@ ducat/
 │   ├── fluent_emojis/               # Local offline bundle of 69 3D Microsoft Fluent Emojis (WebP)
 │   ├── dark_teal_bg.jpg             # Primary glassmorphism backdrop
 │   ├── google.png                   # Google OAuth button asset
-│   └── icon.png                     # App launcher icon
+│   └── "Liquid glass Indian rupee icon.png" # App launcher icon
 ├── lib/
 │   ├── main.dart                    # App bootstrap, font preloading, Firebase init
 │   ├── core/                        # Global foundational utilities

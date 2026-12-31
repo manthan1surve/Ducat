@@ -183,6 +183,9 @@ flutter:
 flutter_launcher_icons:
   android: true
   ios: true
-  image_path: "assets/icon.png"
+  image_path: "assets/Liquid glass Indian rupee icon.png"
+  adaptive_icon_background: "#000000"
+  adaptive_icon_foreground: "assets/Liquid glass Indian rupee icon.png"
+  remove_alpha_ios: true
   min_sdk_android: 21
 
