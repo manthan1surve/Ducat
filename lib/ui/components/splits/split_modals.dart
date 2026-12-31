@@ -335,12 +335,11 @@ class _AddSplitDialogState extends State<_AddSplitDialog> {
             shares.myShare > 0.009 &&
             (_selectedCategoryId?.isNotEmpty ?? false),
       );
+      if (!mounted) return;
       final rootCtx = Navigator.of(context, rootNavigator: true).context;
-      if (mounted) {
-        Navigator.of(context).pop();
-        if (rootCtx.mounted) {
-          showSuccessNotification(rootCtx, 'Split added with $friend');
-        }
+      Navigator.of(context).pop();
+      if (rootCtx.mounted) {
+        showSuccessNotification(rootCtx, 'Split added with $friend');
       }
     } catch (e) {
       if (mounted) {
@@ -1393,7 +1392,7 @@ class _FriendLedgerDialog extends StatelessWidget {
         if (summary != null)
           TextButton(
             onPressed: () async {
-              final s = summary!;
+              final s = summary;
               final deleted = await confirmAndDeleteFriend(context, s);
               if (deleted && context.mounted) {
                 Navigator.of(context).pop();
@@ -1410,7 +1409,7 @@ class _FriendLedgerDialog extends StatelessWidget {
         if (summary != null && !summary.isSettled)
           TextButton(
             onPressed: () {
-              final s = summary!;
+              final s = summary;
               Navigator.of(context).pop();
               showSettleUpDialog(context, s);
             },

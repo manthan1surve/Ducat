@@ -541,7 +541,7 @@ class FinancialAiAssistant {
               : '$sym${overall.remaining.formatIndianCurrency()}')
           : '$overCount over limit',
       heroSubtitle: overall != null
-          ? '${sym}${overall.spent.formatIndianCurrency()} / $sym${overall.budget.monthlyLimit.formatIndianCurrency()} ($pct%)'
+          ? '$sym${overall.spent.formatIndianCurrency()} / $sym${overall.budget.monthlyLimit.formatIndianCurrency()} ($pct%)'
           : '${categoryBudgets.length} category budget${categoryBudgets.length == 1 ? '' : 's'} tracked',
       heroColor: primary.isOverBudget
           ? const Color(0xFFFF2E43)

@@ -11,12 +11,10 @@ class BudgetsController extends ChangeNotifier {
   final VoidCallback _scheduleSync;
 
   BudgetsController({
-    required SyncService sync,
-    required bool Function() isSignedIn,
-    required VoidCallback scheduleSync,
-  })  : _sync = sync,
-        _isSignedIn = isSignedIn,
-        _scheduleSync = scheduleSync;
+    required this._sync,
+    required this._isSignedIn,
+    required this._scheduleSync,
+  });
 
   List<BudgetModel> _budgets = const [];
   UnmodifiableListView<BudgetModel> _budgetsView =

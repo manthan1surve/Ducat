@@ -17,10 +17,9 @@ class SyncService {
   List<Map<String, dynamic>> _pendingDeltas = [];
 
   SyncService({
-    required FirebaseFirestore db,
-    required VoidCallback onStateChanged,
-  })  : _db = db,
-        _onStateChanged = onStateChanged;
+    required this._db,
+    required this._onStateChanged,
+  });
 
   bool get isSynced => !_syncPending;
   bool get hasPendingWork => _syncPending || _pendingDeltas.isNotEmpty;

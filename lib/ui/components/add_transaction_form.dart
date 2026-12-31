@@ -276,7 +276,7 @@ class _AddTransactionFormState extends State<AddTransactionForm> {
         await provider.addTransaction(transaction);
       }
 
-      if (isNewExpense && provider.budgets.isNotEmpty) {
+      if (isNewExpense && provider.budgets.isNotEmpty && rootCtx.mounted) {
         final nextProgressList = provider.getBudgetsProgressForMonth(txMonth);
         _maybeNotifyBudgetThreshold(
           rootCtx,

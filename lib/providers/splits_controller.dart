@@ -26,32 +26,16 @@ class SplitsController extends ChangeNotifier {
   final bool Function(String txId) _removeTransactionById;
 
   SplitsController({
-    required FirebaseFirestore db,
-    required SyncService sync,
-    required bool Function() isSignedIn,
-    required VoidCallback scheduleSync,
-    required Account? Function(String accountId, double delta)
-        adjustAccountBalance,
-    required String Function() getDefaultAccountId,
-    required ({CategoryModel category, bool created}) Function()
-        getOrCreateBadDebtCategory,
-    required TransactionModel Function({
-      required double amount,
-      required String categoryId,
-      required String accountId,
-      required String note,
-      required int date,
-    }) insertExpenseTransaction,
-    required bool Function(String txId) removeTransactionById,
-  })  : _db = db,
-        _sync = sync,
-        _isSignedIn = isSignedIn,
-        _scheduleSync = scheduleSync,
-        _adjustAccountBalance = adjustAccountBalance,
-        _getDefaultAccountId = getDefaultAccountId,
-        _getOrCreateBadDebtCategory = getOrCreateBadDebtCategory,
-        _insertExpenseTransaction = insertExpenseTransaction,
-        _removeTransactionById = removeTransactionById;
+    required this._db,
+    required this._sync,
+    required this._isSignedIn,
+    required this._scheduleSync,
+    required this._adjustAccountBalance,
+    required this._getDefaultAccountId,
+    required this._getOrCreateBadDebtCategory,
+    required this._insertExpenseTransaction,
+    required this._removeTransactionById,
+  });
 
   List<DebtModel> _debts = const [];
   UnmodifiableListView<DebtModel> _debtsView = UnmodifiableListView(const []);
