@@ -67,11 +67,12 @@ const List<FeatureShowcaseStep> kDefaultFeatureShowcaseSteps = [
   ),
   FeatureShowcaseStep(
     tabIndex: 2,
-    badge: 'SPLITS',
+    badge: 'SPLITS & FRIENDS',
     title: '1-on-1 Splits & Settle Up',
     description:
-        'Split expenses with friends, track who owes whom, settle up anytime, or automatically log Bad Debt if someone won\'t pay back.',
+        'Split expenses with friends, follow users by @username or name, settle up anytime, or log Bad Debt if someone won\'t pay back.',
     highlights: [
+      'Tap Friends to find users by @username/name or add manually',
       'Supports equal, exact, %, and pure lent/borrowed IOUs',
       'Mark uncollectible balances as Bad Debt without double-deducting',
     ],
@@ -99,20 +100,34 @@ const List<FeatureShowcaseStep> kDefaultFeatureShowcaseSteps = [
         'Ask plain-English questions about your finances and get instant breakdowns, comparisons, and predictions.',
     highlights: [
       'Try "How much did I spend on food this month?"',
-      'Try "All months rewards" or "Who owes me?"',
+      'Try "How is my budget?", "All months rewards", or "Who owes me?"',
     ],
     icon: Icons.auto_awesome_rounded,
     accentColor: Color(0xFFC084FC),
   ),
   FeatureShowcaseStep(
+    tabIndex: 3,
+    badge: 'BUDGETS',
+    title: 'Monthly & Category Budgets',
+    description:
+        'Set an overall monthly spending limit or per-category budgets to track safe daily spend and avoid overspending.',
+    highlights: [
+      'Find your Monthly Budget card below Ask Your Money',
+      'Get instant alerts when an expense nears or exceeds a limit',
+      'Optionally exclude Bad Debt write-offs from budget totals',
+    ],
+    icon: Icons.savings_outlined,
+    accentColor: Color(0xFF00E5FF),
+  ),
+  FeatureShowcaseStep(
     tabIndex: 4,
     badge: 'CATEGORIES & SYNC',
-    title: 'Categories, Alerts & Sync',
+    title: '3D Emojis, Alerts & Sync',
     description:
-        'Common Income & Expense categories are ready to use. Customize emojis, enable bank SMS/RCS alerts, and stay synced offline-first.',
+        'Customize categories with built-in 3D Fluent Emojis, claim your unique @username in Profile, enable bank SMS/RCS alerts, and stay synced offline-first.',
     highlights: [
-      'Pre-loaded Income & Expense categories ready to edit or expand',
-      'Enable Bank Alerts in Profile for 1-tap logging & cloud sync',
+      'Pick from offline 3D Fluent Emojis & set category budgets',
+      'Claim your one-time @username & enable Bank Alerts in Profile',
     ],
     icon: Icons.notifications_active_outlined,
     accentColor: Color(0xFFFFB020),

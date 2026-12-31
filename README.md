@@ -10,7 +10,7 @@
 [![Website](https://img.shields.io/badge/Landing%20Page-Live%20HTML-00D9F5?logo=html5&logoColor=black)](website/index.html)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**Ducat** (My Money) is an offline-first personal wealth tracker built with **Flutter**, **SQLite (`sqflite`)**, and **Cloud Firestore**. Designed for 120Hz speed, privacy, and visual clarity, Ducat pairs a **Midnight Amethyst** pitch-black & frosted-glass interface with an **on-device Natural Language Financial AI Assistant**, **Lent & Owed (IOU + Bad Debt)** tracking, **True Net Worth** analytics, **Android Bank SMS/RCS quick-add alerts**, custom Canvas charts, two-way CSV portability, and multi-currency support.
+**Ducat** (My Money) is an offline-first personal wealth tracker built with **Flutter**, **SQLite (`sqflite`)**, and **Cloud Firestore**. Designed for 120Hz speed, privacy, and visual clarity, Ducat pairs a **Midnight Amethyst** pitch-black & frosted-glass interface with an **on-device Natural Language Financial AI Assistant**, a dedicated **1-on-1 Splits & Friends (`@username`)** section with automatic **Bad Debt** logging, **Monthly & Category Budgets**, offline **3D Microsoft Fluent Emojis**, **True Net Worth** analytics, **Android Bank SMS/RCS quick-add alerts**, custom Canvas charts, two-way CSV portability, and multi-currency support.
 
 > 🌐 **Landing Page & Direct APK Download**: Visit the landing page at [`website/index.html`](website/index.html) or run `python website/serve.py` to preview the interactive download portal locally!
 
@@ -24,8 +24,9 @@
   - [⚡ Offline-First Architecture & Delta Sync](#-offline-first-architecture--delta-sync)
   - [📊 Custom Canvas Analytics & Charts](#-custom-canvas-analytics--charts)
   - [🏦 Multi-Account Ledger & Inter-Account Transfers](#-multi-account-ledger--inter-account-transfers)
-  - [🗂️ Dynamic Emoji-Validated Categories](#️-dynamic-emoji-validated-categories)
-  - [🤝 Lent & Owed (IOUs & Bad Debt Write-Off)](#-lent--owed-ious--bad-debt-write-off)
+  - [🗂️ 3D Fluent Emojis & Dynamic Categories](#️-3d-fluent-emojis--dynamic-categories)
+  - [🤝 1-on-1 Splits, Friends & Bad Debt](#-1-on-1-splits-friends--bad-debt)
+  - [💰 Monthly & Category Budgets](#-monthly--category-budgets)
   - [📲 Smart Bank Message Alerts (Android)](#-smart-bank-message-alerts-android)
   - [🚀 Adaptive 120Hz Display & Feature Tour](#-adaptive-120hz-display--feature-tour)
   - [📥 Two-Way CSV Portability (Import & Export)](#-two-way-csv-portability-import--export)
@@ -49,7 +50,9 @@
 
 - **100% Private On-Device AI**: Zero financial queries or transaction logs leave your device for AI processing. The natural language assistant runs in isolated Dart threads (`compute`) directly against your local ledger.
 - **SQLite (`O(1)`) Local Persistence + Firestore Sync**: Indexed SQLite (`ducat.db`) handles single-row upserts/deletes in constant time with automatic one-time migration from legacy JSON stores and offline Firestore delta queuing.
-- **True Net Worth & IOU Tracking**: Track money lent and borrowed per person with partial repayments, full settlement, optional account balance linking, and one-tap **Bad Debt** write-offs.
+- **1-on-1 Splits, Friends & `@username` Handles**: Dedicated Splits tab replacing legacy Lent & Owed with equal/exact/% splits, Settle Up, automatic **Bad Debt** write-offs, unique set-once `@username` claiming, privacy-safe user search (by `@username` or name only—no public emails), and manual friends for people not on Ducat.
+- **Monthly & Category Budgets**: Track overall monthly spending limits and per-category budgets with safe daily spend, threshold alerts on new expenses, optional Bad Debt exclusion, and AI Assistant budget queries.
+- **Offline 3D Microsoft Fluent Emojis**: Built-in local bundle of 69 crisp 3D Fluent Emojis (WebP) for category icons, charts, and transaction feeds.
 - **Zero-Dependency Visualizations & 120Hz Tuning**: Pure Flutter `CustomPainter` charts, pitch-black feed cards, and automatic GPU/display detection (`DevicePerformanceHelper.kt` + `RefreshRateService`) for smooth 120Hz rendering.
 - **Smart Bank Alerts (Android)**: Detects bank debit, credit, and transfer SMS/RCS notifications with duplicate-alert suppression for 1-tap transaction prefill.
 - **Two-Way CSV Synchronization**: Full data ownership with delimiter auto-detection (`,`, `;`, `\t`, `|`), BOM stripping, and append/overwrite conflict handling.
@@ -67,6 +70,7 @@ Embedded directly in the Analytics screen, the **Financial AI Assistant** provid
   - *"Which category spending has been increased or decreased from last month?"*
   - *"All months rewards"* / *"How much did I spend on food every month?"*
   - *"Who owes me?"* / *"How much do I owe?"*
+  - *"How is my budget?"*
   - *"Monthly savings"*
   - *"Show transactions above ₹1,000 this month"*
 - **Smart Category & Intent Matching**: Supports singular/plural category aliases (`reward`/`rewards`, `grants`, `food`) and disambiguates shared category names using context (`gifts received` vs `gifts given`).
@@ -106,18 +110,25 @@ Built without bulky third-party charting libraries for minimal bundle footprint 
 - **Tactile Drag-and-Drop Reordering**: Built with `ReorderableListView.builder`, animated proxy scaling, haptic feedback, and dynamic elevation shadows.
 - **Live Balance Tracking**: Balances dynamically update with positive/negative color-coded styling.
 
-### 🗂️ Dynamic Emoji-Validated Categories
+### 🗂️ 3D Fluent Emojis & Dynamic Categories
 
-- **Custom Categories**: Create tailored income and expense categories.
+- **Bundled 3D Fluent Emojis**: Uses a local offline bundle of 69 3D Microsoft Fluent Emojis (`assets/fluent_emojis/`) rendered via `FluentEmoji` with a sleek grid picker.
+- **Custom Categories**: Create tailored income and expense categories with attached per-category monthly budgets.
 - **Unicode Emoji Validation**: Enforces single-emoji icons using strict Unicode regex matching (`^[^\x00-\x7F\p{L}\p{N}\p{P}\p{Z}]+$`).
 - **Integrity Guard**: Checks category transaction counts before deletion to prevent orphaned transaction records.
 
-### 🤝 Lent & Owed (IOUs & Bad Debt Write-Off)
+### 🤝 1-on-1 Splits, Friends & Bad Debt
 
-- **Dedicated Mode Switcher**: Smoothly glide between **Accounts** and **Lent & Owed** inside the Accounts tab.
-- **Person-Grouped Ledger**: Track **I Lent** and **I Borrowed** entries per person with progress bars, **Pay Part**, **Settle**, **Settle All**, and **Show Settled** filtering.
-- **Optional Balance Linking**: Toggle **Update account balance** to automatically adjust the linked account balance when lending, borrowing, or settling.
-- **Bad Debt Write-Off**: Directly write off an unpaid **Lent** balance as a `Bad Debt` expense entry—updating **To Receive** and **Net Worth** immediately without double-deducting the linked account balance.
+- **Dedicated Splits Tab**: Replaces the legacy Lent & Owed view with a top-level **Splits** screen summarizing **Owed to you**, **You owe**, and **Net** balances with quick **Split** and **Friends** actions and a **Show/Hide history** pill.
+- **Flexible Splitting & Settle Up**: Log equal (50/50), exact amount, percentage, or pure lent/borrowed entries, settle partial or full balances anytime, and view per-friend ledgers.
+- **Privacy-Safe Friends Directory & `@username`**: Claim a unique, immutable (set-once) `@username` in Profile; find and follow other Ducat users strictly by `@username` or display name (raw emails are never published or searchable); or manually add/delete friends who aren't on the app.
+- **Optional Balance Linking & Bad Debt Write-Off**: Optionally adjust the linked account balance when splitting or settling, and write off uncollectible balances as automatic `Bad Debt` (`💸`) expense entries without double-deducting accounts.
+
+### 💰 Monthly & Category Budgets
+
+- **Overall & Per-Category Limits**: Configure a monthly spending cap (below *Ask Your Money* on Analytics) plus individual category budgets directly in Categories.
+- **Safe Daily Spend & Alerts**: Displays progress bars, remaining allowance, and safe daily spend, with snackbar alerts when adding an expense nears or exceeds a limit.
+- **Bad Debt Exclusion Toggle**: Optionally exclude `Bad Debt` write-offs from budget calculations, and ask *"How is my budget?"* in the AI Assistant.
 
 ### 📲 Smart Bank Message Alerts (Android)
 
@@ -128,7 +139,7 @@ Built without bulky third-party charting libraries for minimal bundle footprint 
 ### 🚀 Adaptive 120Hz Display & Feature Tour
 
 - **Hardware-Aware Refresh Rate**: `DevicePerformanceHelper.kt` inspects display `supportedModes`, GPU tier (`GL_RENDERER`), RAM, and Battery Saver state on Android (`API 23+`) so capable devices run at **120Hz** while budget GPUs / Battery Saver stay at **60Hz**.
-- **Interactive Login Tour**: `FeatureShowcaseOverlay` runs automatically on user login to walk through Dashboard, Quick Add, Accounts & Lent/Owed, Analytics & Net Worth, Ask Your Money AI, and Bank Alerts (also replayable anytime via **Replay App Tour** in Profile Settings).
+- **Interactive 8-Step Login Tour**: `FeatureShowcaseOverlay` runs automatically on first login to walk through Dashboard, Quick Add, Accounts, **Splits & Friends**, Analytics & Net Worth, **Ask Your Money AI**, **Budgets**, and **3D Emojis, Alerts & Sync** (also replayable anytime via **Replay App Tour** in Profile Settings).
 
 ### 📥 Two-Way CSV Portability (Import & Export)
 
@@ -170,7 +181,9 @@ graph TD
     end
 
     subgraph State_Layer["⚡ State & Coordination"]
-        APP_PROVIDER["AppProvider<br/>(ChangeNotifier)"]
+        APP_PROVIDER["AppProvider<br/>(UnmodifiableListView Facade)"]
+        SPLITS_CTRL["SplitsController<br/>(Splits, Friends & IOUs)"]
+        BUDGETS_CTRL["BudgetsController<br/>(Budgets & Progress Cache)"]
         CONN_LISTENER["Connectivity Listener<br/>(connectivity_plus)"]
     end
 
@@ -226,59 +239,74 @@ graph TD
 ```text
 ducat/
 ├── assets/                          # Static image & icon assets
+│   ├── fluent_emojis/               # Local offline bundle of 69 3D Microsoft Fluent Emojis (WebP)
 │   ├── dark_teal_bg.jpg             # Primary glassmorphism backdrop
 │   ├── google.png                   # Google OAuth button asset
 │   └── icon.png                     # App launcher icon
 ├── lib/
 │   ├── main.dart                    # App bootstrap, font preloading, Firebase init
 │   ├── core/                        # Global foundational utilities
+│   │   ├── app_logger.dart          # Centralized debug-safe logger
 │   │   ├── csv_parser.dart          # Delimiter auto-detection & line parser
 │   │   ├── currency_format.dart     # International & Indian numbering formatters
 │   │   └── theme.dart               # Dark glassmorphic ThemeData & AppColors
 │   ├── models/
-│   │   └── models.dart              # AppUser, Account, TransactionModel, CategoryModel, CurrencyModel
+│   │   └── models.dart              # AppUser, Account, TransactionModel, CategoryModel, SplitEntryModel, BudgetModel, FriendModel, DebtModel, CurrencyModel
 │   ├── providers/
-│   │   └── app_provider.dart        # Central ChangeNotifier, Firestore delta sync, account transfers
+│   │   ├── app_provider.dart        # Root facade exposing cached UnmodifiableListView getters
+│   │   ├── budgets_controller.dart  # Monthly/category budgets & memoized progress cache
+│   │   └── splits_controller.dart   # 1-on-1 splits, friends, legacy debt migration & summaries
 │   ├── services/
 │   │   ├── bank_alert_service.dart  # MethodChannel bridge for bank SMS/RCS quick-add alerts
-│   │   ├── financial_ai_assistant.dart # On-device NLP engine, predictions, trend calculations
-│   │   ├── local_store.dart         # SQLite (ducat.db) persistence, legacy migration, delta queues
-│   │   └── refresh_rate_service.dart # Hardware-aware 120Hz/60Hz refresh rate management
+│   │   ├── csv_service.dart         # CSV export/share & isolate-backed CSV import
+│   │   ├── financial_ai_assistant.dart # On-device NLP engine, predictions, budget & trend calculations
+│   │   ├── local_store.dart         # SQLite (ducat.db v5) persistence, legacy migration, delta queues
+│   │   ├── refresh_rate_service.dart # Hardware-aware 120Hz/60Hz refresh rate management
+│   │   ├── social_directory_service.dart # Immutable @username claiming & privacy-safe user search
+│   │   └── sync_service.dart        # Offline delta queue, debounce & batched Firestore sync
 │   └── ui/
 │       ├── base/                    # Reusable base architectural widgets
 │       │   ├── base_card.dart       # Pitch-black GlassCardWidget & SolidCardWidget
 │       │   ├── base_dialog.dart     # Frosted glass popups & modal sheets
 │       │   ├── base_screen.dart     # Scaffold wrapper with safe area & background handling
+│       │   ├── micro_animations.dart # TactileScale & subtle interaction animations
 │       │   └── ui_factory.dart      # Standardized headers & empty-state placeholders
 │       ├── components/              # Feature-specific interactive components
+│       │   ├── budgets/             # Monthly budget card & budget edit dialog
+│       │   ├── splits/              # SplitsSection, split modals, Friends dialog
 │       │   ├── add_transaction_form.dart # Modal sheet for Expense/Income/Transfer
 │       │   ├── ask_your_money_section.dart # AI query bar, suggestion chips, insight cards
 │       │   ├── charts.dart          # CustomPainter Concentric Rings, Trend Graph, Bar Chart
 │       │   ├── custom_tab_bar.dart  # Single-pass frosted glass floating navigation bar
 │       │   ├── dropdown_selector.dart # Frosted dropdown modal picker
-│       │   ├── feature_showcase_overlay.dart # Post-login interactive feature tour
+│       │   ├── feature_showcase_overlay.dart # 8-step interactive feature tour
 │       │   ├── floating_action_button.dart # Morphing quick-add FloatingActionButton
+│       │   ├── fluent_emoji.dart    # Local 3D Fluent Emoji renderer & group catalog
 │       │   ├── transaction_item.dart # Pitch-black entry card with long-press details
 │       │   └── validation_dialog.dart # Alert and confirmation dialogs
 │       └── screens/                 # Top-level screen views
-│           ├── app_navigator.dart   # Lazy-mounted tab shell & feature tour integration
+│           ├── app_navigator.dart   # Smooth 5-tab shell & feature tour integration
 │           ├── dashboard_screen.dart # 48-month horizon picker, balance cards, daily transactions
-│           ├── analytics_screen.dart # Net Worth, category breakdown, burn rates, AI integration
-│           ├── accounts_screen.dart # Reorderable account cards, transfers, Lent & Owed + Bad Debt
-│           ├── categories_screen.dart # Category CRUD with emoji validation
-│           ├── profile_screen.dart  # Sync status, Bank Alerts, Replay Tour, CSV import/export
+│           ├── accounts_screen.dart # Reorderable account cards & transfers
+│           ├── splits_screen.dart   # Dedicated 1-on-1 Splits & Friends section
+│           ├── analytics_screen.dart # Net Worth, budgets, category breakdown, AI integration
+│           ├── categories_screen.dart # Category CRUD, 3D emoji picker & category budgets
+│           ├── profile_screen.dart  # @username, sync status, Bank Alerts, Replay Tour, CSV import/export
 │           ├── login_screen.dart    # Firebase authentication screen
 │           └── onboarding_screen.dart # Welcome & introduction walkthrough
-└── test/                            # Unit & widget test suites (79 tests)
+└── test/                            # Unit & widget test suites
     ├── bank_alert_service_test.dart # TransactionPrefill safety & malformed payload tests
+    ├── budget_test.dart             # Budget progress, safe daily spend & overall budget tests
     ├── csv_parser_test.dart         # Tests for delimiters, BOM removal, quote handling
     ├── currency_format_test.dart    # Number formatting & symbol preservation tests
-    ├── feature_showcase_test.dart   # Interactive tour step & tab-switching widget tests
-    ├── financial_ai_assistant_test.dart # 38 NLP, category, debt, and prediction engine tests
+    ├── feature_showcase_test.dart   # 8-step tour progression & tab-switching widget tests
+    ├── financial_ai_assistant_test.dart # NLP, category, debt, budget & prediction engine tests
+    ├── fluent_emoji_test.dart       # Offline Fluent Emoji asset & catalog tests
     ├── loading_spinner_test.dart    # Cycle-completion animation tests
     ├── local_store_test.dart        # SQLite CRUD, single-row ops, and JSON migration tests
     ├── models_test.dart             # Model serialization & DebtModel tests
     ├── refresh_rate_service_test.dart # Display/GPU/Battery Saver 120Hz/60Hz tests
+    ├── split_feature_test.dart      # 1-on-1 split math, settle up & Bad Debt tests
     └── widget_test.dart             # Component layout & render tree tests
 ```
 
@@ -290,11 +318,14 @@ ducat/
 
 | Model | Key Fields | Descriptions |
 |---|---|---|
-| `AppUser` | `uid`, `email`, `name`, `photoPath` | Represents authenticated user identity and profile avatar. |
+| `AppUser` | `uid`, `email`, `name`, `username`, `photoPath` | Represents authenticated user identity, immutable `@username`, and profile avatar. |
 | `Account` | `id`, `name`, `balance`, `createdAt`, `position` | Individual account ledger with draggable order index. |
 | `TransactionModel` | `id`, `amount`, `type`, `categoryId`, `accountId`, `toAccountId`, `note`, `date` | Core financial record. `type` can be `expense`, `income`, or `transfer`. |
 | `CategoryModel` | `id`, `name`, `icon`, `type` | Classification item. `icon` is a single Unicode emoji; `type` is `expense` or `income`. |
-| `DebtModel` | `id`, `personName`, `amount`, `paidAmount`, `type`, `accountId`, `note`, `date`, `dueDate` | Lent/borrowed IOU tracker with `remainingAmount` and `isSettled`. |
+| `SplitEntryModel` | `id`, `friendName`, `kind`, `paidBy`, `totalAmount`, `myShare`, `friendShare`, `splitMethod`, `categoryId`, `accountId`, `note`, `date`, `dueDate`, `linkedTxId` | 1-on-1 split, settlement, or `bad_debt` write-off entry. |
+| `BudgetModel` | `id`, `categoryId`, `monthlyLimit`, `excludeBadDebt`, `updatedAt` | Overall (`overall`) or per-category monthly spending limit. |
+| `FriendModel` | `id`, `name`, `username`, `email`, `linkedUid`, `createdAt` | Followed Ducat user or manually added friend for quick splits. |
+| `DebtModel` | `id`, `personName`, `amount`, `paidAmount`, `type`, `accountId`, `note`, `date`, `dueDate` | Legacy lent/borrowed IOU record migrated into `split_entries`. |
 | `CurrencyModel` | `code`, `symbol`, `name` | Active currency settings (e.g., `USD`, `$`, `United States Dollar`). |
 
 ### Firestore Schema Layout
@@ -302,16 +333,27 @@ ducat/
 ```text
 users/
 └── {uid}/
-    ├── profile/
-    │   └── data: { name, email, currency }
+    ├── (doc): { currency, username, starterSeeded, photoBase64 }
     ├── accounts/
     │   └── {accountId}: { name, balance, position, createdAt }
     ├── categories/
     │   └── {categoryId}: { name, icon, type }
+    ├── split_entries/
+    │   └── {entryId}: { friendName, kind, paidBy, totalAmount, myShare, friendShare, splitMethod, categoryId, accountId, note, date, dueDate, linkedTxId }
+    ├── budgets/
+    │   └── {budgetId}: { categoryId, monthlyLimit, excludeBadDebt, updatedAt }
+    ├── friends/
+    │   └── {friendId}: { name, username, email, linkedUid, createdAt }
     ├── debts/
     │   └── {debtId}: { personName, amount, paidAmount, type, accountId, note, date, dueDate }
     └── transactions/
         └── {transactionId}: { amount, type, categoryId, accountId, toAccountId, note, date }
+
+public_profiles/
+└── {uid}: { uid, name, nameLower, username?, usernameLower?, updatedAt } # No financial data or raw email
+
+usernames/
+└── {uname}: { uid, username, createdAt } # Unique, immutable (set-once)
 ```
 
 ---
@@ -380,6 +422,26 @@ service cloud.firestore {
   match /databases/{database}/documents {
     match /users/{userId}/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // Minimal public directory for finding & following Ducat users (no financial data or raw email).
+    match /public_profiles/{userId} {
+      allow read: if request.auth != null;
+      allow create, update: if request.auth != null
+        && request.auth.uid == userId
+        && !('email' in request.resource.data)
+        && !('emailLower' in request.resource.data)
+        && request.resource.data.uid == userId;
+      allow delete: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // Unique, immutable (set-once) username registry.
+    match /usernames/{uname} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.uid == request.auth.uid
+        && !exists(/databases/$(database)/documents/usernames/$(uname));
+      allow update, delete: if false;
     }
   }
 }
